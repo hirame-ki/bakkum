@@ -84,6 +84,8 @@ namespace Bakkum
     {
         public byte[] Data;
         public string Type = "png";
+        /// 그림 설명(대체 텍스트). 화면을 그림으로 넣은 장은 화면의 글을 여기에 적어, 화면 읽기 프로그램이 읽을 수 있게 한다.
+        public string Alt;
     }
 
     public sealed class DeckCell
@@ -429,7 +431,10 @@ namespace Bakkum
 
         static void Picture(StringBuilder sb, DeckPicture p, int id, string rel)
         {
-            sb.Append("<p:pic><p:nvPicPr><p:cNvPr id=\"").Append(id).Append("\" name=\"").Append(XmlText.E(p.Name ?? "그림 " + id)).Append("\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"").Append(rel).Append("\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>");
+            sb.Append("<p:pic><p:nvPicPr><p:cNvPr id=\"").Append(id).Append("\" name=\"").Append(XmlText.E(p.Name ?? "그림 " + id)).Append('"');
+            // 속성 값의 줄 바꿈은 &#xA;로 적어야 남는다.
+            if (!string.IsNullOrWhiteSpace(p.Alt)) sb.Append(" descr=\"").Append(XmlText.E(p.Alt).Replace("\r", "").Replace("\n", "&#xA;").Replace("\t", " ")).Append('"');
+            sb.Append("/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"").Append(rel).Append("\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>");
             Xfrm(sb, p, 0, "a");
             sb.Append("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>");
         }

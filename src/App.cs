@@ -24,9 +24,9 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("바꿈")]
 [assembly: AssemblyCompany("hirame.ki, moonsune.zip")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 hirame.ki, moonsune.zip")]
-[assembly: AssemblyVersion("0.4.1.0")]
-[assembly: AssemblyFileVersion("0.4.1.0")]
-[assembly: AssemblyInformationalVersion("0.4.1")]
+[assembly: AssemblyVersion("0.4.2.0")]
+[assembly: AssemblyFileVersion("0.4.2.0")]
+[assembly: AssemblyInformationalVersion("0.4.2")]
 
 namespace Bakkum
 {
@@ -464,6 +464,18 @@ namespace Bakkum
         public static void RunAction(MenuAction a, ActionOption o, List<string> files)
         {
             if (a == null || o == null || files == null || files.Count == 0) return;
+            // HTML 슬라이드를 'AI로 → PPT 만들기'에 놓으면 AI는 글만 읽어 다른 모양의 PPT를 새로 쓴다.
+            // 지금 화면 모양을 그대로 옮기는 길이 따로 있다는 것을 먼저 알리고 고르게 한다.
+            if (a.Id == "ai" && o.Id == "slides" && HtmlPage.AllSlides(a.Usable(files)))
+            {
+                int pick = Dialog.Ask(null, Theme.HueOf("ai"), "ai", HtmlPage.ChoiceTitle, HtmlPage.ChoiceBody, null, HtmlPage.ChoiceButtons);
+                if (pick == 2)
+                {
+                    RunAction(MenuAction.All.First(x => x.Id == "format"), new ActionOption("pptx", "PPT로", "화면 그대로"), a.Usable(files));
+                    return;
+                }
+                if (pick != 1) return;
+            }
             // 창을 여는 일(사진 손질·쪽 편집·콜라주)은 창이 끝난 뒤에 작업이 된다.
             if (Workbench.Open(a, o, files)) return;
             var job = new Job(a, o, files);

@@ -2068,6 +2068,89 @@ namespace Bakkum
             }
         }
 
+        /// 찍은 화면을 쪽마다 한 장씩 PDF로. 쪽 크기를 화면 크기(pw × ph, pt)에 맞춰 여백 없이 넣는다(HTML 슬라이드 → PDF).
+        /// 화면보다 짧게 찍힌 그림은 위에 붙이고 나머지는 바탕색(RRGGBB)으로 둔다.
+        public static void WriteScreens(IList<WebSlide> slides, double pw, double ph, string background, string path, Job job)
+        {
+            string fill = "";
+            int rgb;
+            if (background != null && background.Length == 6 && int.TryParse(background, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out rgb))
+            {
+                fill = PdfNum.Fmt(((rgb >> 16) & 255) / 255.0) + " " + PdfNum.Fmt(((rgb >> 8) & 255) / 255.0) + " " + PdfNum.Fmt((rgb & 255) / 255.0) + " rg 0 0 " + PdfNum.Fmt(pw) + " " + PdfNum.Fmt(ph) + " re f ";
+            }
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+            using (var w = new PdfWriter(fs, r => r.Num))
+            {
+                w.Header("1.4");
+                int next = 4;
+                var kids = new PdfArray();
+                for (int i = 0; i < slides.Count; i++)
+                {
+                    job.Check();
+                    job.Report("화면 " + (i + 1) + " / " + slides.Count + " PDF에 넣는 중", (double)i / slides.Count);
+                    var pic = ScreenPicture(slides[i]);
+                    double scale = Math.Min(pw / pic.W, ph / pic.H);
+                    double dw = pic.W * scale, dh = pic.H * scale;
+                    double x = (pw - dw) / 2, y = ph - dh;
+                    int imgNum = next++, contNum = next++, pageNum = next++;
+                    w.Object(imgNum, pic.Stream);
+                    string content = fill + "q " + PdfNum.Fmt(dw) + " 0 0 " + PdfNum.Fmt(dh) + " " + PdfNum.Fmt(x) + " " + PdfNum.Fmt(y) + " cm /Im0 Do Q";
+                    w.Object(contNum, new PdfStream(new PdfDict(), Encoding.ASCII.GetBytes(content)));
+                    var page = new PdfDict();
+                    page.SetName("Type", "Page");
+                    page["Parent"] = new PdfRef(2, 0);
+                    page["MediaBox"] = PdfArray.Nums(0, 0, pw, ph);
+                    var xo = new PdfDict();
+                    xo["Im0"] = new PdfRef(imgNum, 0);
+                    var res = new PdfDict();
+                    res["XObject"] = xo;
+                    page["Resources"] = res;
+                    page["Contents"] = new PdfRef(contNum, 0);
+                    w.Object(pageNum, page);
+                    kids.Items.Add(new PdfRef(pageNum, 0));
+                }
+                var pages = new PdfDict();
+                pages.SetName("Type", "Pages");
+                pages["Kids"] = kids;
+                pages.SetNum("Count", slides.Count);
+                w.Object(2, pages);
+                var cat = new PdfDict();
+                cat.SetName("Type", "Catalog");
+                cat["Pages"] = new PdfRef(2, 0);
+                w.Object(1, cat);
+                var info = new PdfDict();
+                info["Producer"] = PdfString.Text(AppInfo.Name + " " + AppInfo.Version);
+                info["CreationDate"] = PdfWriter.Date(DateTime.Now);
+                w.Object(3, info);
+                var trailer = new PdfDict();
+                trailer["Root"] = new PdfRef(1, 0);
+                trailer["Info"] = new PdfRef(3, 0);
+                trailer["ID"] = PdfWriter.NewId(path);
+                w.ClassicXref(next, trailer);
+            }
+        }
+
+        static Picture ScreenPicture(WebSlide s)
+        {
+            if (s.ImageType == "jpeg")
+            {
+                var ji = Imaging.ReadJpeg(s.Image);
+                if (ji != null && (ji.Components == 1 || ji.Components == 3) && ji.Precision == 8 && !ji.Arithmetic)
+                    return new Picture { Stream = ImageStream(s.Image, ji.Width, ji.Height, ji.Components == 1, "DCTDecode", null), W = ji.Width, H = ji.Height };
+            }
+            var bmp = Imaging.Decoder(s.Image).Frames[0];
+            bool gray = Imaging.IsGray(bmp);
+            int w, h;
+            byte[] samples = Imaging.Samples(bmp, gray, out w, out h);
+            int c = gray ? 1 : 3;
+            var parms = new PdfDict();
+            parms.SetNum("Predictor", 15);
+            parms.SetNum("Colors", c);
+            parms.SetNum("BitsPerComponent", 8);
+            parms.SetNum("Columns", w);
+            return new Picture { Stream = ImageStream(Zlib.Deflate(Zlib.PngFilter(samples, w, h, c)), w, h, gray, "FlateDecode", parms), W = w, H = h };
+        }
+
         static IEnumerable<Picture> Pictures(string path)
         {
             byte[] file = File.ReadAllBytes(path);

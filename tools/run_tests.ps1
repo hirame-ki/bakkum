@@ -10,6 +10,8 @@
 #   Never use a folder that holds real school or student files.
 # - The default suites make their own test files (patterned video, beeps, invented documents) and need
 #   nothing in -Dir: video, record, proxyquick, phone, update, look (styles and the usage signal, fake server on this PC),
+#   web (HTML slides as they look: invented slide decks shot with this PC's Edge or Chrome, no internet; a folder
+#   named web_extra in -Dir, if present, is also converted so real decks can be checked by eye),
 #   capture (screen capture: selection math on a made-up desktop, shortcut keys, marks, the recent list and the
 #   result window; it saves pictures of its windows as capture_*.png in -Dir. The real screen is only measured, never saved).
 # - net is the AI connection test (/selftest-net): OpenRouter and ChatGPT sign-in, refresh and sign-out,
@@ -31,7 +33,7 @@
 # - Suites run one after another, never at the same time (video suites are heavy on the GPU).
 # - The full output of each suite is saved as <Dir>\result_<suite>.txt (UTF-8).
 param(
-    [string[]]$Suites = @("video,record,proxyquick,phone,update,look,capture"),
+    [string[]]$Suites = @("video,record,proxyquick,phone,update,look,web,capture"),
     [string]$Dir = "",
     [string]$Exe = "",
     [string]$Inner = "",

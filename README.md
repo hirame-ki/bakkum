@@ -5,6 +5,7 @@
 - 결과는 원본 옆에 새 파일로 만듭니다. 원본은 바꾸지 않고, 이름이 겹치면 `이름 (2)`처럼 번호를 붙입니다.
 - PDF·그림은 윈도우에 들어 있는 기능으로 이 PC 안에서 바꿉니다.
 - 한글·워드·엑셀·PPT 파일은 PC에 설치된 한컴오피스나 MS 오피스를 불러 바꿉니다.
+- HTML 슬라이드를 화면 그대로 바꿀 때는 PC에 깔려 있는 브라우저(Edge·Chrome·웨일)를 창 없이 불러 씁니다. 선생님의 브라우저 프로필(로그인·방문 기록)은 건드리지 않습니다.
 - 영상·소리·화면 캡처·녹화도 윈도우에 들어 있는 기능만 씁니다. 따로 깔 프로그램이 없습니다.
 - AI는 'AI로' 칸이나 '글자 뽑기 → AI로'를 고를 때만 쓰고, 보낼 때마다 먼저 묻습니다. 사진 가리기는 이 PC 안에서만 합니다.
 - 하루 한 번 새 버전이 있는지 버전 번호만 확인합니다(설정에서 끌 수 있습니다). 문서 내용은 보내지 않습니다.
@@ -15,9 +16,9 @@
 
 | 칸 | 넣는 파일 | 결과 |
 |---|---|---|
-| PDF로 | 한글·워드·엑셀·PPT·그림 | PDF (여러 개는 하나로 묶거나 따로) |
+| PDF로 | 한글·워드·엑셀·PPT·그림·글 파일 | PDF (여러 개는 하나로 묶거나 따로). HTML 슬라이드는 화면 그대로 장마다 한 쪽 |
 | 그림으로 | PDF·한글·워드·엑셀·PPT | 쪽마다 PNG 또는 JPG, 문서 속 사진 뽑기 |
-| 형식 바꾸기 | 그림·PDF·한글·워드·표 파일·글 파일·전자책·옛 PPT | PNG·JPG·WEBP·BMP·GIF·TIFF·ICO(SVG도 넣을 수 있음), HWP ↔ HWPX, 워드·PDF·TXT → 한글(HWP·HWPX), PDF → 워드·엑셀, PDF·한글·워드 → 글자 고칠 수 있는 PPT, PDF → 그림 PPT, 한글 → 워드, 한글 표 → 엑셀, 사진 → 워드·PPT, 한글·워드 → 마크다운·HTML·EPUB, MD·HTML·EPUB·워드 사이, SRT ↔ VTT, 엑셀·CSV·TSV·ODS 사이(한셀·옛 엑셀 .xls도), 한쇼·옛 PPT(.ppt) → PPTX. 결과가 쓸모없는 변환(PDF → 마크다운·HTML·EPUB, 표 → 글자 파일 등)은 고를 거리에 두지 않는다 |
+| 형식 바꾸기 | 그림·PDF·한글·워드·표 파일·글 파일·전자책·옛 PPT | PNG·JPG·WEBP·BMP·GIF·TIFF·ICO(SVG도 넣을 수 있음), HWP ↔ HWPX, 워드·PDF·TXT → 한글(HWP·HWPX), PDF → 워드·엑셀, PDF·한글·워드 → 글자 고칠 수 있는 PPT, PDF → 그림 PPT, 한글 → 워드, 한글 표 → 엑셀, 사진 → 워드·PPT, 한글·워드 → 마크다운·HTML·EPUB, MD·HTML·EPUB·워드 사이, SRT ↔ VTT, 엑셀·CSV·TSV·ODS 사이(한셀·옛 엑셀 .xls도), 한쇼·옛 PPT(.ppt) → PPTX, HTML → 그림 PPT(화면 그대로). 결과가 쓸모없는 변환(PDF → 마크다운·HTML·EPUB, 표 → 글자 파일 등)은 고를 거리에 두지 않는다 |
 | 용량 줄이기 | 그림·PDF·문서 | 조금(긴 변 3000)·보통(2000)·많이(1400)·목표 용량 |
 | 글자 뽑기 | 그림·PDF·문서 | 이 PC에서(윈도우 글자 인식), 워드로, AI로(표까지) |
 | 사진 손질 | 그림 | 가리기(블러·모자이크·색 칸, 전체·일부), 얼굴 가리기, 자르기·회전·뒤집기·크기, 밝기·대비·채도·선명도, 글자·화살표·형광펜, 배경·여백·둥근 모서리, 문서 펴기, 콜라주, 사진 정보 보기·지우기 |
@@ -67,6 +68,8 @@ HEIC·AVIF·WEBP 그림은 PC에 해당 이미지 확장이 있어야 열립니�
 
 PDF·한글·워드 → PPT는 글자를 글상자로 옮기고 표의 선과 그림은 슬라이드 배경으로 둡니다. 스캔본은 글자 인식으로 읽으므로 틀린 글자가 있을 수 있습니다.
 
+HTML → PPT는 화면 그대로 옮깁니다. HTML 슬라이드는 장마다 모션이 다 끝난 모습(클릭할 때마다 하나씩 나오는 것은 다 나온 뒤)을 그림으로 넣고, 발표자 노트는 슬라이드 노트로 옮깁니다. 긴 웹 문서는 화면만큼씩 나눠 넣습니다. 그림이라 글자는 고칠 수 없습니다. 'PDF로'에서도 HTML 슬라이드는 장마다 한 쪽이 됩니다. 슬라이드가 아닌 보통 HTML 문서를 PDF·워드·글자 파일로 바꿀 때는 예전처럼 글자·표만 옮기고, 스크립트를 돌리지 않으며 바깥 주소도 읽지 않습니다. 슬라이드가 인터넷에서 글꼴·스타일·스크립트를 가져오게 만들어져 있으면 인터넷이 연결되어 있어야 하고, 가져오는 일은 브라우저가 합니다. 'AI로 → PPT 만들기'에 HTML 슬라이드를 놓으면 화면 그대로 바꿀지 먼저 묻습니다.
+
 결과는 알림 창의 [전후 비교]로 원본과 나란히 볼 수 있고(용량 줄이기·사진 손질·워터마크·쪽 번호), 설정 → 메뉴 칸에서 칸을 끄거나 차례를 바꿀 수 있습니다.
 
 ### 필요한 프로그램
@@ -75,6 +78,7 @@ PDF·한글·워드 → PPT는 글자를 글상자로 옮기고 표의 선과 �
 - 한글 파일, 워드·PDF·TXT → 한글: 한컴오피스 한글
 - 워드 파일(한글로 바꿀 때 말고): MS 워드 (한컴 한워드는 자동 변환을 지원하지 않아요)
 - 엑셀·PPT 파일: MS 오피스, 또는 한컴오피스 한셀·한쇼
+- HTML을 화면 그대로(그림 PPT, 슬라이드 PDF): Microsoft Edge(윈도우에 기본으로 들어 있음), 또는 Chrome·네이버 웨일
 
 ### AI 연결 (선택)
 
@@ -165,6 +169,7 @@ build\Bakkum.exe /run text local 스캔.pdf
 | `src/DocConvert.cs`, `src/DocToHangul.cs`, `src/Ooxml.cs`, `src/Workbench.cs` | 문서 바꾸기(워드·PDF·TXT → 한글 포함), 되묻는 창 |
 | `src/OpenDoc.cs`, `src/TextPdf.cs`, `src/Epub.cs`, `src/Svg.cs`, `src/Archive.cs` | ODS·ODT, 글자 → PDF, 전자책, SVG, 압축 |
 | `src/PptDeck.cs`, `src/PdfToPpt.cs`, `src/DeckDesign.cs` | PPT 쓰기, PDF → 글자 고칠 수 있는 PPT, AI 수업 PPT 디자인 |
+| `src/WebShot.cs`, `src/HtmlPage.cs` | 창 없는 브라우저(깔려 있는 Edge·Chrome·웨일을 파이프로 다룸), HTML을 화면 그대로 PPT·PDF로(장 넘기기·모션 끝내기·노트 읽기) |
 | `src/Media.cs`, `src/MediaFoundation.cs`, `src/Mkv.cs`, `src/Gif.cs` | 영상·소리 |
 | `src/VideoEditor.cs`, `src/VideoEditorPanels.cs`, `src/VideoTimeline.cs`, `src/VideoPreview.cs` | 영상 편집 창(칸 메뉴·오른쪽 칸·시간 막대·미리 보기) |
 | `src/VideoEditorPlus.cs` | 영상 편집 시간 막대 줄 이름 옆 +의 고르기 창, 창 맨 아래 왼쪽 시간·순서 단추 |
@@ -195,4 +200,4 @@ GPL-3.0 제7조에 따른 추가 조건(자세한 문구는 [NOTICE.txt](NOTICE.
 
 0.3.4까지는 Apache License 2.0으로 배포했고, 그 버전들에는 그 조건이 그대로 적용됩니다. 함께 쓰는 프로그램·서비스와 상표 안내도 [NOTICE.txt](NOTICE.txt)에 있습니다.
 
-바꿈은 한글과컴퓨터, Microsoft, OpenAI, Anthropic, Google, OpenRouter와 관계가 없고, 이 회사들이 후원하거나 보증하지 않습니다.
+바꿈은 한글과컴퓨터, Microsoft, OpenAI, Anthropic, Google, 네이버, OpenRouter와 관계가 없고, 이 회사들이 후원하거나 보증하지 않습니다.
