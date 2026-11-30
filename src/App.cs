@@ -850,7 +850,8 @@ namespace Bakkum
             }
         }
 
-        static void SnapDetached(Window w, FrameworkElement content, string outPng, double width)
+        /// 창에서 떼어 낸 내용을 그림으로(자동 시험도 쓴다)
+        internal static void SnapDetached(Window w, FrameworkElement content, string outPng, double width)
         {
             var host = new System.Windows.Controls.Border { Background = Theme.Desk, Child = content, Width = width };
             TextElement.SetFontFamily(host, Theme.Font);
@@ -871,7 +872,8 @@ namespace Bakkum
             w.Close();
         }
 
-        static void Snap(Window w, string outPng, double height)
+        /// 창을 화면 밖에 띄워 그림으로 찍고 닫는다(자동 시험도 쓴다)
+        internal static void Snap(Window w, string outPng, double height)
         {
             w.WindowStartupLocation = WindowStartupLocation.Manual;
             w.Left = -30000;

@@ -287,6 +287,48 @@ namespace Bakkum
             };
         }
 
+        /// 여러 장을 dir에 PNG로 저장한다(목록에 둔 파일을 그대로 복사한다). 저장한 장 수를 돌려준다.
+        /// 오래된 것부터 저장해 파일 이름 순서가 찍은 순서와 같게 하고, 같은 이름이 있으면 번호를 붙인다(덮어쓰지 않는다).
+        /// failed: 저장하지 못한 장 수. last: 마지막으로 저장한 파일.
+        public static int SaveAll(IList<CaptureItem> list, string dir, out int failed, out string last)
+        {
+            failed = 0;
+            last = null;
+            int ok = 0;
+            // 방금 찍어 아직 쓰는 중인 그림을 기다린다
+            WaitIdle(8000);
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                var it = list[i];
+                try
+                {
+                    DateTime t = it.Taken();
+                    if (t == DateTime.MinValue) t = DateTime.Now;
+                    string path = Util.UniquePath(Path.Combine(dir, CaptureUi.FileName(t, ".png")));
+                    string from = SafeId(it.Id) ? ImagePath(it.Id) : null;
+                    if (from != null && File.Exists(from)) File.Copy(from, path);
+                    else
+                    {
+                        var img = Load(it);
+                        if (img == null)
+                        {
+                            failed++;
+                            continue;
+                        }
+                        File.WriteAllBytes(path, CaptureUi.Encode(img, "png"));
+                    }
+                    last = path;
+                    ok++;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("캡처 여러 장 저장 실패: " + ex.GetType().Name);
+                    failed++;
+                }
+            }
+            return ok;
+        }
+
         /// 맡긴 일이 다 끝날 때까지 기다린다(시험·끝낼 때). 다 끝났으면 true.
         public static bool WaitIdle(int ms)
         {
@@ -327,6 +369,7 @@ namespace Bakkum
         {
             if (items != null) return;
             items = new List<CaptureItem>();
+            bool read = false;
             try
             {
                 string index = Path.Combine(Folder, "list.json");
@@ -335,6 +378,7 @@ namespace Bakkum
                     var list = new JavaScriptSerializer().Deserialize<List<CaptureItem>>(File.ReadAllText(index, Encoding.UTF8));
                     if (list != null)
                     {
+                        read = true;
                         var seen = new HashSet<string>();
                         foreach (var it in list)
                         {
@@ -350,8 +394,87 @@ namespace Bakkum
             {
                 Log.Write("캡처 목록 읽기 실패: " + ex.GetType().Name);
             }
+            if (!read)
+            {
+                // 목록 파일이 없거나 깨졌다(쓰는 도중 꺼짐 등): 남은 그림을 지우지 않고 목록을 다시 만든다
+                items = Recover();
+                if (items.Count > 0)
+                {
+                    Log.Write("캡처 목록을 그림 파일로 다시 만듦: " + items.Count + "장");
+                    Enqueue(SaveIndex);
+                }
+            }
             // 목록에 없는 파일(꺼질 때 쓰다 만 것)은 일꾼이 치운다
             Enqueue(Tidy);
+        }
+
+        /// 이름에서 찍은 때(yyyyMMdd-HHmmss-fff)만
+        static string StampOf(string id)
+        {
+            return id.Length > 19 ? id.Substring(0, 19) : id;
+        }
+
+        /// 같은 때에 찍은 것 중 몇째인지(이름 끝의 -1, -2 …. 없으면 0)
+        static int NthOf(string id)
+        {
+            int n;
+            return id.Length > 20 && int.TryParse(id.Substring(20), NumberStyles.None, CultureInfo.InvariantCulture, out n) ? n : 0;
+        }
+
+        /// 폴더에 남은 그림으로 만든 목록(최신이 앞). 이름이 찍은 때라서 차례와 때를 알 수 있다.
+        static List<CaptureItem> Recover()
+        {
+            var list = new List<CaptureItem>();
+            try
+            {
+                string dir = Folder;
+                if (!Directory.Exists(dir)) return list;
+                // 이름은 '찍은 때' 또는 '찍은 때-몇째'(같은 때에 여러 장): 때가 늦은 것, 같은 때면 뒤에 찍은 것이 앞
+                var files = Directory.GetFiles(dir, "*.png")
+                    .Where(f => SafeId(Path.GetFileNameWithoutExtension(f)))
+                    .OrderByDescending(f => StampOf(Path.GetFileNameWithoutExtension(f)), StringComparer.Ordinal)
+                    .ThenByDescending(f => NthOf(Path.GetFileNameWithoutExtension(f)))
+                    .ToList();
+                foreach (var f in files)
+                {
+                    string id = Path.GetFileNameWithoutExtension(f);
+                    try
+                    {
+                        int w, h;
+                        using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        {
+                            var frame = BitmapDecoder.Create(fs, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
+                            w = frame.PixelWidth;
+                            h = frame.PixelHeight;
+                        }
+                        DateTime t;
+                        if (id.Length < 19 || !DateTime.TryParseExact(id.Substring(0, 19), "yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture, DateTimeStyles.None, out t)) t = File.GetLastWriteTime(f);
+                        list.Add(new CaptureItem
+                        {
+                            Id = id,
+                            Time = t.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                            W = w,
+                            H = h,
+                            Title = "",
+                            Mode = "",
+                            Region = "",
+                            Scale = 1,
+                            Bytes = new FileInfo(f).Length
+                        });
+                        if (list.Count >= MaxItems) break;
+                    }
+                    catch (Exception ex)
+                    {
+                        // 쓰다 만 그림은 건너뛴다(뒤에서 치운다)
+                        Log.Write("캡처 그림 읽기 실패: " + ex.GetType().Name);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("캡처 목록 되살리기 실패: " + ex.GetType().Name);
+            }
+            return list;
         }
 
         static void Enqueue(Action job)
@@ -459,8 +582,9 @@ namespace Bakkum
                 string index = Path.Combine(Folder, "list.json");
                 string tmp = index + ".tmp";
                 File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(snap), new UTF8Encoding(false));
-                if (File.Exists(index)) File.Delete(index);
-                File.Move(tmp, index);
+                // 한 번에 바꿔 쓴다(지우고 옮기는 사이에 꺼지면 목록 파일이 없어진다)
+                if (File.Exists(index)) File.Replace(tmp, index, null);
+                else File.Move(tmp, index);
             }
             catch (Exception ex)
             {
@@ -671,7 +795,7 @@ namespace Bakkum
         int thumbRound;
 
         StackPanel actions;
-        TextBlock countText;
+        TextBlock countText, hintText;
         ScrollViewer scroll;
         WrapPanel tiles;
         FrameworkElement empty;
@@ -778,10 +902,11 @@ namespace Bakkum
             root.Children.Add(head);
 
             var bar = new DockPanel { Margin = new Thickness(2, 14, 12, 10) };
-            var hint = Theme.MetaLabel("누르면 결과 창에서 열려요 · 끌어서 다른 프로그램에 넣어요 · 오른쪽 단추로 더 보기");
+            var hint = Theme.MetaLabel("");
             hint.TextWrapping = TextWrapping.NoWrap;
             hint.TextTrimming = TextTrimming.CharacterEllipsis;
             hint.VerticalAlignment = VerticalAlignment.Center;
+            hintText = hint;
             countText = Theme.Text("", 14, FontWeights.Bold, Theme.Ink2);
             countText.TextWrapping = TextWrapping.NoWrap;
             countText.VerticalAlignment = VerticalAlignment.Center;
@@ -875,6 +1000,7 @@ namespace Bakkum
                 save.IsEnabled = chosen.Count > 0;
                 actions.Children.Add(save);
                 countText.Text = n + "장 중 " + chosen.Count + "장 골랐어요";
+                hintText.Text = Theme.Keep("누르면 고르고, 다시 누르면 풀어요 · Ctrl+A 모두 고르기 · Delete 지우기 · Esc 끝내기");
             }
             else
             {
@@ -888,6 +1014,8 @@ namespace Bakkum
                 actions.Children.Add(clear);
                 actions.Children.Add(save);
                 countText.Text = n > 0 ? n + "장" : "";
+                // 빈 목록에는 누를 것이 없다(가운데 안내가 대신 말한다)
+                hintText.Text = n > 0 ? Theme.Keep("누르면 결과 창에서 열려요 · 끌어서 다른 프로그램에 넣어요 · 오른쪽 단추로 더 보기") : "";
             }
         }
 
@@ -895,7 +1023,7 @@ namespace Bakkum
 
         void OnStoreChanged()
         {
-            if (IsLoaded || IsVisible) Rebuild();
+            Rebuild();
         }
 
         void Rebuild()
@@ -995,13 +1123,7 @@ namespace Bakkum
                 pressed = false;
                 face.ReleaseMouseCapture();
                 e.Handled = true;
-                bool ctrl = (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0;
-                if (selecting || ctrl)
-                {
-                    if (!selecting) SetSelecting(true);
-                    Toggle(item.Id);
-                }
-                else OpenItem(item);
+                Clicked(item, (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0);
             };
             face.MouseRightButtonUp += delegate (object sender, MouseButtonEventArgs e)
             {
@@ -1009,6 +1131,17 @@ namespace Bakkum
                 ShowItemMenu(item, face);
             };
             return face;
+        }
+
+        /// 칸 하나를 눌렀다. multi: Ctrl·Shift를 누른 채(여러 장 고르기로 들어간다)
+        void Clicked(CaptureItem item, bool multi)
+        {
+            if (selecting || multi)
+            {
+                if (!selecting) SetSelecting(true);
+                Toggle(item.Id);
+            }
+            else OpenItem(item);
         }
 
         /// 고르기 동그라미(왼쪽 위)
@@ -1204,48 +1337,19 @@ namespace Bakkum
         /// 여러 장을 고른 폴더에 PNG로(목록에 있는 파일을 그대로 복사한다)
         void SaveMany(List<CaptureItem> list)
         {
-            if (list.Count == 0) return;
+            // 보기용 창(예시 그림)에는 저장할 파일이 없다
+            if (list.Count == 0 || !live) return;
             string start = null;
             try { start = CaptureUi.Folder(); }
             catch (Exception ex) { Log.Write("캡처 폴더 만들기 실패: " + ex.GetType().Name); }
             string dir = FolderPicker.Pick(this, list.Count + "장을 저장할 폴더 고르기", start);
             if (dir == null) return;
-            if (live) CaptureStore.WaitIdle(8000);
             int ok = 0, fail = 0;
             string last = null;
             Mouse.OverrideCursor = Cursors.Wait;
             try
             {
-                // 오래된 것부터 저장해 파일 이름 순서가 찍은 순서와 같게
-                for (int i = list.Count - 1; i >= 0; i--)
-                {
-                    var it = list[i];
-                    try
-                    {
-                        DateTime t = it.Taken();
-                        if (t == DateTime.MinValue) t = DateTime.Now;
-                        string path = Util.UniquePath(Path.Combine(dir, CaptureUi.FileName(t, ".png")));
-                        string src = live ? CaptureStore.ImagePath(it.Id) : null;
-                        if (src != null && File.Exists(src)) File.Copy(src, path);
-                        else
-                        {
-                            var img = live ? CaptureStore.Load(it) : Picture(it);
-                            if (img == null)
-                            {
-                                fail++;
-                                continue;
-                            }
-                            File.WriteAllBytes(path, CaptureUi.Encode(img, "png"));
-                        }
-                        last = path;
-                        ok++;
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Write("캡처 여러 장 저장 실패: " + ex.GetType().Name);
-                        fail++;
-                    }
-                }
+                ok = CaptureStore.SaveAll(list, dir, out fail, out last);
             }
             finally
             {
@@ -1320,26 +1424,65 @@ namespace Bakkum
 
         void OnKey(object sender, KeyEventArgs e)
         {
-            var mods = Keyboard.Modifiers;
-            if (e.Key == Key.Escape)
+            if (HandleKey(e.Key, Keyboard.Modifiers)) e.Handled = true;
+        }
+
+        /// 키 하나를 처리한다(자동 시험도 이 길로 누른다). 처리했으면 true.
+        internal bool HandleKey(Key key, ModifierKeys mods)
+        {
+            if (key == Key.Escape)
             {
                 if (selecting) SetSelecting(false);
                 else Close();
-                e.Handled = true;
-                return;
+                return true;
             }
-            if (e.Key == Key.A && mods == ModifierKeys.Control && shown.Count > 0)
+            if (key == Key.A && mods == ModifierKeys.Control && shown.Count > 0)
             {
                 if (!selecting) SetSelecting(true);
                 ChooseAll(true);
-                e.Handled = true;
-                return;
+                return true;
             }
-            if (e.Key == Key.Delete && selecting && chosen.Count > 0)
+            if (key == Key.Delete && selecting && chosen.Count > 0)
             {
                 DeleteChosen();
-                e.Handled = true;
+                return true;
             }
+            return false;
+        }
+
+        // ── 시험용 ──
+
+        /// 화면에 띄우지 않은, 진짜 목록을 보는 창
+        internal static CaptureHistoryWindow LiveForTest()
+        {
+            return new CaptureHistoryWindow(null, null);
+        }
+
+        internal int ShownCountForTest
+        {
+            get { return shown.Count; }
+        }
+
+        internal bool SelectingForTest
+        {
+            get { return selecting; }
+        }
+
+        internal List<string> ChosenForTest()
+        {
+            return shown.Where(x => chosen.Contains(x.Id)).Select(x => x.Id).ToList();
+        }
+
+        internal string CountTextForTest
+        {
+            get { return countText.Text; }
+        }
+
+        /// Ctrl을 누른 채 칸을 눌렀다
+        internal void CtrlClickForTest(string id)
+        {
+            var it = shown.FirstOrDefault(x => x.Id == id);
+            if (it != null) Clicked(it, true);
         }
     }
 }

@@ -18,7 +18,6 @@ namespace Bakkum
 
     sealed class CaptureSelect
     {
-        /// 끌어 그리기로 보는 가장 작은 움직임 밑이면 '누르기'로 본다
         readonly Box bounds;
         string mode;
         CapturePhase phase = CapturePhase.Pick;
@@ -30,7 +29,7 @@ namespace Bakkum
         AreaGrip held = AreaGrip.None;
         Point anchor, grabbed;
         Rect start;
-        bool pressed, moved;
+        bool pressed, moved, outside;
         int fixedW = 800, fixedH = 600;
 
         public CaptureSelect(Box bounds, string mode)
@@ -82,6 +81,13 @@ namespace Bakkum
         public AreaGrip Held
         {
             get { return held; }
+        }
+
+        /// 고른 뒤, 고른 곳 밖(손잡이도 아닌 곳)을 누르고 있는지.
+        /// 이때 부르는 쪽은 누른 자리의 칸들을 새로 준다(SetParts). 그대로 떼면 그 자리의 것을 새로 고른다.
+        public bool PressedOutside
+        {
+            get { return pressed && outside; }
         }
 
         /// 지금 자리에서 고를 수 있는 것들(작은 것부터)
@@ -146,6 +152,7 @@ namespace Bakkum
             phase = CapturePhase.Pick;
             held = AreaGrip.None;
             pressed = false;
+            outside = false;
             level = 0;
             sticky = false;
         }
@@ -167,6 +174,8 @@ namespace Bakkum
         {
             CapturePart? before = Hover;
             parts = list ?? new List<CapturePart>();
+            // 고른 곳 밖을 눌러 새 자리를 받았다: 고른 곳은 이제 이 자리들에서 온 것이 아니다(휠이 엉뚱한 칸으로 바꾸지 않게)
+            if (outside) fromParts = false;
             if (!sticky || before == null)
             {
                 level = 0;
@@ -218,6 +227,7 @@ namespace Bakkum
         {
             pressed = true;
             moved = false;
+            outside = false;
             anchor = p;
             grabbed = p;
             held = AreaGrip.None;
@@ -229,6 +239,7 @@ namespace Bakkum
                     start = chosen.Value;
                     phase = CapturePhase.Hold;
                 }
+                else outside = true;
             }
         }
 
@@ -288,6 +299,7 @@ namespace Bakkum
         {
             if (!pressed) return CaptureRelease.Nothing;
             pressed = false;
+            outside = false;
             bool wasMoved = moved;
             moved = false;
             var was = phase;
@@ -340,6 +352,7 @@ namespace Bakkum
             if (!pressed) return;
             pressed = false;
             moved = false;
+            outside = false;
             if (phase == CapturePhase.Hold)
             {
                 chosen = start;
@@ -359,6 +372,7 @@ namespace Bakkum
             chosen = null;
             fromParts = false;
             pressed = false;
+            outside = false;
             held = AreaGrip.None;
             phase = CapturePhase.Pick;
         }
@@ -391,21 +405,24 @@ namespace Bakkum
             if (chosen == null) return false;
             Rect c = chosen.Value;
             double l = c.Left - left, t = c.Top - top, r = c.Right + right, b = c.Bottom + bottom;
-            l = Math.Max(bounds.Left, l);
-            t = Math.Max(bounds.Top, t);
-            r = Math.Min(bounds.Right, r);
-            b = Math.Min(bounds.Bottom, b);
+            // 줄이다가 두 변이 맞닿으면 1픽셀을 남긴다: 두 변을 함께 줄였으면 가운데에서, 한 변만 줄였으면 그 변만 멈춘다
+            // (어느 쪽이든 줄이기 전의 영역 안에 남는다)
             if (r - l < 1)
             {
-                // 줄이다가 맞닿으면 움직인 변만 멈춘다
-                if (left < 0) l = r - 1;
-                else r = l + 1;
+                if (left < 0 && right < 0) l = Math.Floor((c.Left + c.Right - 1) / 2);
+                else if (left < 0) l = r - 1;
+                r = l + 1;
             }
             if (b - t < 1)
             {
-                if (top < 0) t = b - 1;
-                else b = t + 1;
+                if (top < 0 && bottom < 0) t = Math.Floor((c.Top + c.Bottom - 1) / 2);
+                else if (top < 0) t = b - 1;
+                b = t + 1;
             }
+            l = Math.Max(bounds.Left, Math.Min(bounds.Right - 1, l));
+            t = Math.Max(bounds.Top, Math.Min(bounds.Bottom - 1, t));
+            r = Math.Max(l + 1, Math.Min(bounds.Right, r));
+            b = Math.Max(t + 1, Math.Min(bounds.Bottom, b));
             chosen = new Rect(l, t, r - l, b - t);
             fromParts = false;
             if (phase == CapturePhase.Pick) phase = CapturePhase.Adjust;

@@ -136,6 +136,18 @@ namespace Bakkum
             Redraw();
         }
 
+        /// 시험용: 포커스를 빼앗지 않고 진짜 화면에 띄운다(얼린 그림이 화면에 픽셀 그대로 겹치는지 볼 때)
+        internal void ShowQuietlyForTest()
+        {
+            foreach (var o in overlays)
+            {
+                o.ShowActivated = false;
+                o.Show();
+            }
+            SyncSize();
+            Redraw();
+        }
+
         /// 그림 확인용: 마우스를 p에 두고 state(pick · adjust · fixed)로 그린다
         internal void PreviewAt(Point p, string state, Rect? chosen)
         {
@@ -184,6 +196,20 @@ namespace Bakkum
             b.Focusable = false;
             if (!string.IsNullOrEmpty(tip)) b.ToolTip = tip;
             return b;
+        }
+
+        /// 그림 + 글(그림 색은 단추 글자색을 따른다)
+        static FrameworkElement BarGlyphText(string glyph, string text)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var icon = Theme.Glyph(glyph, 16, Theme.Ink2, 2);
+            icon.Margin = new Thickness(0, 0, 6, 0);
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            var bind = new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) };
+            System.Windows.Data.BindingOperations.SetBinding(icon, System.Windows.Shapes.Shape.StrokeProperty, bind);
+            row.Children.Add(icon);
+            row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+            return row;
         }
 
         static TextBox SizeBox()
@@ -240,14 +266,15 @@ namespace Bakkum
             foreach (UIElement c in modeChips.Children) c.Focusable = false;
             modeChips.Margin = new Thickness(0, 0, 4, 0);
             row.Children.Add(modeChips);
-            var full = BarButton("전체 화면", "Line", "마우스가 있는 화면을 바로 찍어요");
+            // 방식 칩(테두리 알약)과 헷갈리지 않게, 바로 하는 일은 조용한 단추로
+            var full = BarButton("전체 화면", "Quiet", "마우스가 있는 화면을 바로 찍어요 (Ctrl+A 다음 Enter)");
             full.Click += delegate
             {
                 ChooseScreen();
                 Finish("");
             };
             row.Children.Add(full);
-            var last = BarButton("지난 영역", "Line", "지난번에 찍은 곳을 다시 골라요 (L)");
+            var last = BarButton("지난 영역", "Quiet", "지난번에 찍은 곳을 다시 골라요 (L)");
             last.Click += delegate { ChooseLast(); };
             row.Children.Add(last);
             var close = BarButton("취소", "Quiet", "Esc");
@@ -296,14 +323,17 @@ namespace Bakkum
             sizeH = SizeBox();
             row.Children.Add(SizePair(sizeW, sizeH));
             HookSize(sizeW, sizeH, false);
-            var fit = BarButton("내용에 맞추기", "Line", "둘레의 빈 바탕을 걷어 내요 (F)");
+            // 지금 할 일([캡처])만 주 단추, 나머지는 조용한 단추(DESIGN.md)
+            var fit = BarButton("내용에 맞추기", "Quiet", "둘레의 빈 바탕을 걷어 내요 (F)");
             fit.Margin = new Thickness(0, 0, 0, 6);
             fit.Click += delegate { Fit(); };
             row.Children.Add(fit);
-            var copy = BarButton("복사", "Line", "복사만 하고 닫아요 (Ctrl+C)");
+            var copy = BarButton("복사", "Quiet", "복사만 하고 닫아요 (Ctrl+C)");
+            copy.Content = BarGlyphText("copy", "복사");
             copy.Click += delegate { Finish("copy"); };
             row.Children.Add(copy);
-            var save = BarButton("저장", "Line", "파일로 저장해요 (Ctrl+S)");
+            var save = BarButton("저장", "Quiet", "파일로 저장해요 (Ctrl+S)");
+            save.Content = BarGlyphText("save", "저장");
             save.Click += delegate { Finish("save"); };
             row.Children.Add(save);
             var cancel = BarButton("취소", "Quiet", "Esc · 오른쪽 클릭은 다시 고르기");
@@ -406,14 +436,25 @@ namespace Bakkum
             magImage = new Image { Stretch = Stretch.Fill };
             RenderOptions.SetBitmapScalingMode(magImage, BitmapScalingMode.NearestNeighbor);
             magView.Children.Add(magImage);
-            // 가운데 픽셀 테두리와 십자선
+            // 가운데 픽셀 테두리와 십자선: 흰 바탕에서도 검은 바탕에서도 보이게 어두운 선과 흰 선을 나란히 둔다
             var faint = Theme.Frozen(Color.FromArgb(120, 255, 255, 255));
+            var shade = Theme.Frozen(Color.FromArgb(70, 0x22, 0x25, 0x2F));
             double mid = (MagN / 2) * MagZ;
             magView.Children.Add(new Border { Width = side, Height = 1, Background = faint, IsHitTestVisible = false, Margin = new Thickness(0, mid + MagZ / 2.0, 0, 0) });
+            magView.Children.Add(new Border { Width = side, Height = 1, Background = shade, IsHitTestVisible = false, Margin = new Thickness(0, mid + MagZ / 2.0 - 1, 0, 0) });
             magView.Children.Add(new Border { Width = 1, Height = side, Background = faint, IsHitTestVisible = false, Margin = new Thickness(mid + MagZ / 2.0, 0, 0, 0) });
-            var center = new Border { Width = MagZ + 2, Height = MagZ + 2, BorderBrush = Brushes.White, BorderThickness = new Thickness(1), IsHitTestVisible = false };
-            Canvas.SetLeft(center, mid - 1);
-            Canvas.SetTop(center, mid - 1);
+            magView.Children.Add(new Border { Width = 1, Height = side, Background = shade, IsHitTestVisible = false, Margin = new Thickness(mid + MagZ / 2.0 - 1, 0, 0, 0) });
+            var center = new Border
+            {
+                Width = MagZ + 4,
+                Height = MagZ + 4,
+                BorderBrush = Theme.Frozen(Theme.Hex(0x22252F)),
+                BorderThickness = new Thickness(1),
+                IsHitTestVisible = false,
+                Child = new Border { BorderBrush = Brushes.White, BorderThickness = new Thickness(1) }
+            };
+            Canvas.SetLeft(center, mid - 2);
+            Canvas.SetTop(center, mid - 2);
             magView.Children.Add(center);
             var frame = new Border { CornerRadius = new CornerRadius(10), Child = magView, ClipToBounds = true };
             frame.Clip = new RectangleGeometry(new Rect(0, 0, side, side), 10, 10);
@@ -469,6 +510,11 @@ namespace Bakkum
         void UpdateParts()
         {
             if (sel.Phase != CapturePhase.Pick || sel.Pressed) return;
+            SetPartsHere();
+        }
+
+        void SetPartsHere()
+        {
             var extra = new List<Box>();
             foreach (var b in uiBoxes)
             {
@@ -610,8 +656,14 @@ namespace Bakkum
 
         internal void Moved()
         {
+            MoveTo(CaptureDesk.CursorNow());
+        }
+
+        /// 마우스가 p(실제 픽셀)로 왔다. 자동 시험은 가짜 화면에서 이 함수들을 그대로 부른다.
+        internal void MoveTo(Point p)
+        {
             if (finished) return;
-            mouse = CaptureDesk.CursorNow();
+            mouse = p;
             if (sel.Pressed)
             {
                 if (sel.Move(mouse, SlopDip * ScaleAt(mouse), Snapper())) Redraw();
@@ -634,23 +686,39 @@ namespace Bakkum
         internal void Pressed(CaptureOverlay from, int clicks)
         {
             if (finished) return;
-            mouse = CaptureDesk.CursorNow();
+            PressAt(CaptureDesk.CursorNow(), clicks);
+            if (!finished && sel.Pressed) from.CaptureMouse();
+        }
+
+        internal void PressAt(Point p, int clicks)
+        {
+            if (finished) return;
+            mouse = p;
             if (clicks >= 2 && sel.Chosen != null && sel.Chosen.Value.Contains(mouse))
             {
                 Finish("");
                 return;
             }
             sel.Press(mouse, GripDip * ScaleAt(mouse));
-            from.CaptureMouse();
+            // 고른 곳 밖을 눌렀다: 그대로 떼면 '지금 누른 자리'의 창·칸을 고르게 그 자리를 새로 모은다
+            // (안 그러면 앞서 고를 때의 자리가 남아 같은 칸이 다시 잡힌다)
+            if (sel.PressedOutside) SetPartsHere();
             Redraw();
         }
 
         internal void Released(CaptureOverlay from)
         {
             if (finished || !sel.Pressed) return;
-            mouse = CaptureDesk.CursorNow();
+            ReleaseAt(CaptureDesk.CursorNow(), from);
+        }
+
+        /// from: 마우스를 잡고 있던 창(자동 시험에서는 null)
+        internal void ReleaseAt(Point p, CaptureOverlay from)
+        {
+            if (finished || !sel.Pressed) return;
+            mouse = p;
             var r = sel.Release(mouse);
-            if (from.IsMouseCaptured) from.ReleaseMouseCapture();
+            if (from != null && from.IsMouseCaptured) from.ReleaseMouseCapture();
             bool instant = sel.Mode == "window" || sel.Mode == "unit" || sel.Mode == "fixed" || settings.CaptureQuick;
             if (instant && (r == CaptureRelease.Clicked || r == CaptureRelease.Drawn))
             {
@@ -707,7 +775,13 @@ namespace Bakkum
             // 크기 칸에 적는 중이면 그 칸이 받는다
             if (Keyboard.FocusedElement is TextBox) return;
             Key k = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
-            var m = Keyboard.Modifiers;
+            if (HandleKey(k, Keyboard.Modifiers)) e.Handled = true;
+        }
+
+        /// 키 하나를 처리한다(자동 시험도 이 길로 누른다). 처리했으면 true.
+        internal bool HandleKey(Key k, ModifierKeys m)
+        {
+            if (finished) return false;
             bool ctrl = (m & ModifierKeys.Control) != 0, alt = (m & ModifierKeys.Alt) != 0, shift = (m & ModifierKeys.Shift) != 0;
             int step = shift ? 10 : 1;
             bool handled = true;
@@ -761,7 +835,7 @@ namespace Bakkum
                 case System.Windows.Input.Key.Tab: NextMode(shift ? -1 : 1); break;
                 default: handled = false; break;
             }
-            if (handled) e.Handled = true;
+            return handled;
         }
 
         void Arrow(int dx, int dy, bool ctrl, bool alt, int step)
@@ -781,8 +855,14 @@ namespace Bakkum
                 return;
             }
             // 고르기 전: 마우스를 한 픽셀씩 옮긴다
-            mouse = new Point(mouse.X + dx * step, mouse.Y + dy * step);
-            CaptureDesk.MoveCursor(mouse);
+            var to = new Point(mouse.X + dx * step, mouse.Y + dy * step);
+            if (preview)
+            {
+                // 그림 확인·자동 시험: 진짜 마우스는 건드리지 않는다
+                MoveTo(new Point(Math.Max(desk.Bounds.Left, Math.Min(desk.Bounds.Right - 1, to.X)), Math.Max(desk.Bounds.Top, Math.Min(desk.Bounds.Bottom - 1, to.Y))));
+                return;
+            }
+            CaptureDesk.MoveCursor(to);
             Moved();
         }
 

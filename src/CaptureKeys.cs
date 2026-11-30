@@ -40,6 +40,39 @@ namespace Bakkum
         /// 등록 결과가 바뀌었다(설정 화면이 다시 그린다)
         public static event Action Changed;
 
+        // ── 시험용 ──
+
+        /// 명령 줄·자동 시험에서는 전역 단축키를 걸지 않는다. 시험이 등록 자체를 볼 때만 켠다.
+        internal static bool ForceForTest;
+        /// 단축키가 눌렸을 때 캡처를 시작하는 대신 부른다(시험이 가로챈다)
+        internal static Action<string> StartHookForTest;
+
+        internal static IntPtr SinkForTest
+        {
+            get { return sink == null ? IntPtr.Zero : sink.Handle; }
+        }
+
+        internal static int RegisteredCountForTest
+        {
+            get { return registered.Count; }
+        }
+
+        /// 잠시 풀어 둔 횟수(0이어야 단축키가 걸린다)
+        internal static int PausedForTest
+        {
+            get { return paused; }
+        }
+
+        /// 그 방식에 걸어 둔 단축키의 등록 번호(없으면 -1)
+        internal static int IdForTest(string mode)
+        {
+            foreach (var kv in registered)
+            {
+                if (kv.Value == mode) return kv.Key;
+            }
+            return -1;
+        }
+
         // ── 설정 ──
 
         /// 설정의 단축키(방식 → 바른 키 글). 끈 것·잘못된 것은 뺀다.
@@ -125,6 +158,8 @@ namespace Bakkum
         public static void Apply(bool notify)
         {
             if (Application.Current == null) return;
+            // 명령 줄·자동 시험: 진짜 단축키를 걸면 시험 도중 누른 키가 캡처를 띄운다
+            if (Cli.Active && !ForceForTest) return;
             var want = Current();
             string sig = string.Join("|", want.Select(kv => kv.Key + "=" + kv.Value).ToArray());
             if (paused > 0) return;
@@ -234,7 +269,9 @@ namespace Bakkum
             if (paused > 0) return IntPtr.Zero;
             try
             {
-                CaptureUi.Start(mode);
+                var hook = StartHookForTest;
+                if (hook != null) hook(mode);
+                else CaptureUi.Start(mode);
             }
             catch (Exception ex)
             {

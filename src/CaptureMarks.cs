@@ -246,11 +246,24 @@ namespace Bakkum
             return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
         }
 
+        /// 색의 밝기(0 검정 ~ 1 흰색, WCAG의 상대 휘도)
+        public static double Luma(uint rgb)
+        {
+            return 0.2126 * Lin(((rgb >> 16) & 255) / 255.0) + 0.7152 * Lin(((rgb >> 8) & 255) / 255.0) + 0.0722 * Lin((rgb & 255) / 255.0);
+        }
+
         /// 이 색 위에는 잉크색 글자가 흰 글자보다 잘 읽히는지(WCAG 대비)
         public static bool IsLight(uint rgb)
         {
-            double l = 0.2126 * Lin(((rgb >> 16) & 255) / 255.0) + 0.7152 * Lin(((rgb >> 8) & 255) / 255.0) + 0.0722 * Lin((rgb & 255) / 255.0);
+            double l = Luma(rgb);
             return (l + 0.05) / (0.0187 + 0.05) >= 1.05 / (l + 0.05);
+        }
+
+        /// 테두리 글자의 테두리를 어둡게 할지: 노랑·흰색처럼 아주 밝은 글자만 어두운 테두리, 나머지는 흰 테두리
+        /// (빨강·파랑 글자에 어두운 테두리를 두르면 흰 바탕에서 글자가 뭉개져 보인다)
+        public static bool DarkHalo(uint rgb)
+        {
+            return Luma(rgb) >= 0.45;
         }
 
         /// 다음에 놓을 번호(있는 번호 중 가장 큰 것 + 1)
@@ -287,7 +300,7 @@ namespace Bakkum
 
         static double Halo(CapMark m)
         {
-            return Math.Max(2, Math.Round(m.Size * 0.14));
+            return Math.Max(2, Math.Round(m.Size * 0.12));
         }
 
         /// 글자 표시가 차지하는 크기
@@ -447,10 +460,10 @@ namespace Bakkum
                 dc.DrawText(TextOf(m, light ? InkBrush : WhiteBrush), new Point(m.X1 + px, m.Y1 + py));
                 return;
             }
-            // 테두리 글자: 어떤 바탕 위에서도 읽히게 글자 둘레에 반대 색 테두리
+            // 테두리 글자: 어떤 바탕 위에서도 읽히게 글자 둘레에 테두리(아주 밝은 글자만 어두운 테두리)
             Brush fill = BrushOf(ColorOf(m.Rgb));
             var geo = TextOf(m, fill).BuildGeometry(new Point(m.X1 + px, m.Y1 + py));
-            var halo = new Pen(light ? BrushOf(Color.FromArgb(0xE6, 0x22, 0x25, 0x2F)) : WhiteBrush, Halo(m) * 2) { LineJoin = PenLineJoin.Round };
+            var halo = new Pen(DarkHalo(m.Rgb) ? BrushOf(Color.FromArgb(0xE6, 0x22, 0x25, 0x2F)) : WhiteBrush, Halo(m) * 2) { LineJoin = PenLineJoin.Round };
             halo.Freeze();
             dc.DrawGeometry(null, halo, geo);
             dc.DrawGeometry(fill, null, geo);
@@ -577,15 +590,19 @@ namespace Bakkum
             img = Framed(img, s.Frame);
             if (s.Percent > 0 && s.Percent != 100)
             {
-                double k = s.Percent / 100.0;
-                if (Math.Round(img.PixelWidth * k) >= 1 && Math.Round(img.PixelHeight * k) >= 1)
-                {
-                    var t = new TransformedBitmap(img, new ScaleTransform(k, k));
-                    t.Freeze();
-                    img = t;
-                }
+                // 화면에 적어 둔 크기(OutputSize)와 한 픽셀도 어긋나지 않게, 그 크기에 맞춘 배율로 줄이고 늘린다
+                int tw = Scaled(img.PixelWidth, s.Percent), th = Scaled(img.PixelHeight, s.Percent);
+                var t = new TransformedBitmap(img, new ScaleTransform((double)tw / img.PixelWidth, (double)th / img.PixelHeight));
+                t.Freeze();
+                img = t;
             }
             return img;
+        }
+
+        /// v를 percent %로 한 픽셀 수(반은 올린다. 1보다 작아지지 않는다)
+        static int Scaled(int v, int percent)
+        {
+            return Math.Max(1, (int)Math.Round(v * percent / 100.0, MidpointRounding.AwayFromZero));
         }
 
         /// 그림 안으로 줄인 자르기(없으면 그림 전체)
@@ -616,8 +633,8 @@ namespace Bakkum
             }
             if (s.Percent > 0 && s.Percent != 100)
             {
-                ow = Math.Max(1, (int)Math.Round(ow * s.Percent / 100.0));
-                oh = Math.Max(1, (int)Math.Round(oh * s.Percent / 100.0));
+                ow = Scaled(ow, s.Percent);
+                oh = Scaled(oh, s.Percent);
             }
         }
 

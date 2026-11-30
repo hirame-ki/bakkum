@@ -248,6 +248,80 @@ namespace Bakkum
             get { return !state.IsPlain && changes != savedAt; }
         }
 
+        // ── 시험용 ──
+
+        /// 화면에 띄우지 않은 결과 창(닫을 때 묻지 않는다)
+        internal static CaptureEditor ForTest(CaptureResult r)
+        {
+            var w = new CaptureEditor(r, false);
+            w.forceClose = true;
+            return w;
+        }
+
+        internal CapState StateForTest
+        {
+            get { return state; }
+        }
+
+        internal int UndoCountForTest
+        {
+            get { return undo.Count; }
+        }
+
+        internal int RedoCountForTest
+        {
+            get { return redo.Count; }
+        }
+
+        internal string ToolForTest
+        {
+            get { return tool; }
+        }
+
+        internal CapMark SelectedForTest
+        {
+            get { return selected; }
+        }
+
+        internal Rect CropDraftForTest
+        {
+            get { return cropDraft; }
+        }
+
+        internal string LastSavedForTest
+        {
+            get { return lastSaved; }
+        }
+
+        internal bool TypingForTest
+        {
+            get { return textBox != null; }
+        }
+
+        /// 글자 넣는 칸에 글을 적고 마친다(keep이 false면 Esc처럼 버린다)
+        internal void TypeForTest(string text, bool keep)
+        {
+            if (textBox == null) return;
+            textBox.Text = text;
+            EndText(keep);
+        }
+
+        internal void TrimForTest()
+        {
+            TrimCrop();
+        }
+
+        /// [초기화] 단추
+        internal void ResetForTest()
+        {
+            ResetAll();
+        }
+
+        internal BitmapSource OutputForTest()
+        {
+            return Output();
+        }
+
         internal void Reveal()
         {
             if (!IsVisible) Show();
@@ -406,11 +480,12 @@ namespace Bakkum
             right.Children.Add(undoBtn);
             right.Children.Add(redoBtn);
             right.Children.Add(resetBtn);
-            var save = Theme.MakeButton("저장", "Line");
+            // 한 구역에 테두리·주 단추는 하나만(DESIGN.md): 복사가 주 단추, 저장은 조용한 단추
+            var save = Theme.MakeButton("저장", "Quiet");
             save.Content = GlyphText("save", "저장");
             save.ToolTip = "파일로 저장 (Ctrl+S) · 캡처 폴더에 바로 저장은 Ctrl+Shift+S";
-            save.Margin = new Thickness(12, 0, 0, 0);
-            save.Padding = new Thickness(16, 0, 18, 0);
+            save.Margin = new Thickness(8, 0, 0, 0);
+            save.Padding = new Thickness(12, 0, 12, 0);
             save.Click += delegate { SaveAs(); };
             var copy = Theme.MakeButton("복사", "Primary");
             copy.Content = GlyphText("copy", "복사");
@@ -1047,7 +1122,8 @@ namespace Bakkum
             if (hover != null && hover != selected && tool != "crop") Outline(dc, hover.Bounds, px, false);
             if (selected != null && drawing == null && textMark == null && tool != "crop")
             {
-                Outline(dc, selected.Bounds, px, true);
+                // 화살표·선은 두 끝의 손잡이만 보인다(둘레 네모는 그림을 가리기만 한다)
+                if (!selected.TwoPoint) Outline(dc, selected.Bounds, px, true);
                 foreach (var h in Handles(selected)) Knob(dc, h, px);
             }
             if (tool == "crop") PaintCrop(dc, px);
@@ -1234,10 +1310,20 @@ namespace Bakkum
                 e.Handled = true;
                 return;
             }
+            PressAt(p, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+            if (drag != Drag.None) scroll.CaptureMouse();
+            layer.InvalidateVisual();
+            e.Handled = true;
+        }
+
+        /// 그림 위 p(그림 픽셀)를 눌렀다. shift: 반듯하게. 자동 시험도 이 길로 누른다.
+        internal void PressAt(Point p, bool shift)
+        {
+            if (source == null || drag != Drag.None) return;
             dragStart = p;
             dragMoved = false;
             dragAdded = false;
-            straight = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            straight = shift;
             if (tool == "crop") CropDown(p);
             else
             {
@@ -1263,7 +1349,6 @@ namespace Bakkum
                     var m = MarkAt(p);
                     if (m != null && m.Kind == CapKind.Text) BeginText(m, false);
                     else BeginText(NewMark("text", p), true);
-                    e.Handled = true;
                     return;
                 }
                 else if (selected != null && selected.Hit(p, Tol))
@@ -1290,9 +1375,6 @@ namespace Bakkum
                     drag = Drag.Draw;
                 }
             }
-            if (drag != Drag.None) scroll.CaptureMouse();
-            layer.InvalidateVisual();
-            e.Handled = true;
         }
 
         /// 있는 표시를 옮기거나 크기를 바꾸기 시작
@@ -1324,9 +1406,15 @@ namespace Bakkum
                 EndDrag(p);
                 return;
             }
+            DragTo(p, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+        }
+
+        /// 누른 채 p(그림 픽셀)까지 끌었다
+        internal void DragTo(Point p, bool shift)
+        {
+            if (drag == Drag.None || drag == Drag.Pan) return;
             if (!dragMoved && (p - dragStart).Length * Scale < 2) return;
             dragMoved = true;
-            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
             switch (drag)
             {
                 case Drag.Draw:
@@ -1398,6 +1486,7 @@ namespace Bakkum
             return new Point(Math.Max(0, Math.Min(imgW, p.X)), Math.Max(0, Math.Min(imgH, p.Y)));
         }
 
+        /// 그리는 중인 표시의 끝을 p로. 그림 밖으로는 나가지 않는다(밖에 놓인 손잡이는 다시 잡을 수 없다).
         void Drawing(Point p, bool shift)
         {
             var m = drawing;
@@ -1406,15 +1495,17 @@ namespace Bakkum
                 if (straight)
                 {
                     Point a = m.Points[0];
-                    m.Points = new List<Point> { a, shift ? SnapAngle(a, p, 45) : p };
+                    m.Points = new List<Point> { a, ClampIn(shift ? SnapAngle(a, p, 45) : p) };
                     return;
                 }
+                p = ClampIn(p);
                 Point last = m.Points[m.Points.Count - 1];
                 if ((p - last).Length * Scale >= 1.5) m.Points.Add(p);
                 return;
             }
             var start = new Point(m.X1, m.Y1);
             if (shift) p = m.TwoPoint ? SnapAngle(start, p, 15) : Square(start, p);
+            p = ClampIn(p);
             m.X2 = p.X;
             m.Y2 = p.Y;
         }
@@ -1424,6 +1515,13 @@ namespace Bakkum
             if (drag == Drag.None || drag == Drag.Pan) return;
             EndDrag(e.GetPosition(layer));
             e.Handled = true;
+        }
+
+        /// p(그림 픽셀)에서 마우스를 뗐다
+        internal void ReleaseAt(Point p)
+        {
+            if (drag == Drag.None || drag == Drag.Pan) return;
+            EndDrag(p);
         }
 
         void EndDrag(Point p)
@@ -1950,7 +2048,8 @@ namespace Bakkum
                     next.VerticalAlignment = VerticalAlignment.Center;
                     next.Margin = new Thickness(6, 0, 6, 0);
                     optionBar.Children.Add(next);
-                    optionBar.Children.Add(OptionButton("1부터 다시", delegate
+                    // 고른 번호가 있으면 뒤에 [지우기]가 테두리 단추로 온다. 그때 이 단추는 조용하게.
+                    optionBar.Children.Add(OptionButton("1부터 다시", selected != null ? "Quiet" : "Line", delegate
                     {
                         stepNext = 1;
                         RebuildOptions();
@@ -1979,7 +2078,7 @@ namespace Bakkum
                 if ((t == "arrow" || t == "line") && target == null) Hint("Shift를 누르면 15도씩 꺾여요.");
                 if (selected != null)
                 {
-                    var del = OptionButton("지우기", DeleteSelected);
+                    var del = OptionButton("지우기", "Line", DeleteSelected);
                     del.ToolTip = "고른 표시 지우기 (Delete)";
                     optionBar.Children.Add(del);
                 }
@@ -2231,9 +2330,9 @@ namespace Bakkum
             optionBar.Children.Add(t);
         }
 
-        static Button OptionButton(string text, Action click)
+        static Button OptionButton(string text, string style, Action click)
         {
-            var b = Theme.MakeButton(text, "Line");
+            var b = Theme.MakeButton(text, style);
             b.Height = 34;
             b.FontSize = 13.5;
             b.Padding = new Thickness(12, 0, 12, 0);
@@ -2252,10 +2351,10 @@ namespace Bakkum
             cropReadout.MinWidth = 96;
             optionBar.Children.Add(cropReadout);
             UpdateCropReadout();
-            var fit = OptionButton("내용에 맞추기", TrimCrop);
+            var fit = OptionButton("내용에 맞추기", "Quiet", TrimCrop);
             fit.ToolTip = "둘레의 빈 바탕을 걷어 내요";
             optionBar.Children.Add(fit);
-            var full = OptionButton("전체", delegate
+            var full = OptionButton("전체", "Quiet", delegate
             {
                 cropDraft = new Rect(0, 0, imgW, imgH);
                 UpdateCropReadout();
@@ -2277,6 +2376,7 @@ namespace Bakkum
             apply.Padding = new Thickness(16, 0, 16, 0);
             apply.VerticalAlignment = VerticalAlignment.Center;
             apply.ToolTip = "고른 곳만 남기기 (Enter · 안을 두 번 누르기)";
+            apply.Margin = new Thickness(0, 0, 12, 0);
             apply.Click += delegate { ApplyCrop(); };
             optionBar.Children.Add(apply);
             Hint("끌어서 남길 곳을 고르세요. 손잡이로 맞추고, 안을 끌면 옮겨요.");
@@ -2312,9 +2412,14 @@ namespace Bakkum
         {
             if (textBox != null) return;
             if (Keyboard.FocusedElement is TextBox) return;
-            var mods = Keyboard.Modifiers;
-            bool ctrl = (mods & ModifierKeys.Control) != 0, shift = (mods & ModifierKeys.Shift) != 0, alt = (mods & ModifierKeys.Alt) != 0;
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (HandleKey(key, Keyboard.Modifiers)) e.Handled = true;
+        }
+
+        /// 키 하나를 처리한다(자동 시험도 이 길로 누른다). 처리했으면 true.
+        internal bool HandleKey(Key key, ModifierKeys mods)
+        {
+            bool ctrl = (mods & ModifierKeys.Control) != 0, shift = (mods & ModifierKeys.Shift) != 0, alt = (mods & ModifierKeys.Alt) != 0;
             if (ctrl && !alt)
             {
                 switch (key)
@@ -2340,68 +2445,56 @@ namespace Bakkum
                     case Key.Add: StepZoom(1, null); break;
                     case Key.OemMinus:
                     case Key.Subtract: StepZoom(-1, null); break;
-                    default: return;
+                    default: return false;
                 }
-                e.Handled = true;
-                return;
+                return true;
             }
-            if (alt || ctrl) return;
+            if (alt || ctrl) return false;
             switch (key)
             {
                 case Key.Escape:
                     Escape();
-                    e.Handled = true;
-                    return;
+                    return true;
                 case Key.Enter:
-                    if (tool == "crop")
-                    {
-                        ApplyCrop();
-                        e.Handled = true;
-                    }
-                    return;
+                    if (tool != "crop") return false;
+                    ApplyCrop();
+                    return true;
                 case Key.Delete:
                 case Key.Back:
-                    if (selected != null && drag == Drag.None)
-                    {
-                        DeleteSelected();
-                        e.Handled = true;
-                    }
-                    return;
+                    if (selected == null || drag != Drag.None) return false;
+                    DeleteSelected();
+                    return true;
                 case Key.Left:
                 case Key.Right:
                 case Key.Up:
                 case Key.Down:
-                    if (selected != null && drag == Drag.None && tool != "crop")
                     {
+                        if (selected == null || drag != Drag.None || tool == "crop") return false;
                         double step = shift ? 10 : 1;
                         Nudge(key == Key.Left ? -step : key == Key.Right ? step : 0, key == Key.Up ? -step : key == Key.Down ? step : 0);
-                        e.Handled = true;
+                        return true;
                     }
-                    return;
                 case Key.Space:
-                    if (scroll.IsMouseOver && !(Keyboard.FocusedElement is ButtonBase))
+                    if (!scroll.IsMouseOver || Keyboard.FocusedElement is ButtonBase) return false;
+                    if (!spaceDown)
                     {
-                        if (!spaceDown)
-                        {
-                            spaceDown = true;
-                            scroll.Cursor = Cursors.SizeAll;
-                        }
-                        e.Handled = true;
+                        spaceDown = true;
+                        scroll.Cursor = Cursors.SizeAll;
                     }
-                    return;
+                    return true;
             }
-            if (shift || drag != Drag.None) return;
+            if (shift || drag != Drag.None) return false;
             string letter = key >= Key.A && key <= Key.Z ? key.ToString() : null;
-            if (letter == null) return;
+            if (letter == null) return false;
             foreach (var t in Tools)
             {
                 if (t[3] == letter)
                 {
                     SetTool(t[0]);
-                    e.Handled = true;
-                    return;
+                    return true;
                 }
             }
+            return false;
         }
 
         void OnKeyUp(object sender, KeyEventArgs e)

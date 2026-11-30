@@ -192,14 +192,22 @@ namespace Bakkum
             };
         }
 
+        /// 찍은 뒤 할 일을 정한다. how: 고르기 막대에서 고른 것("" = 설정대로 · copy · save · edit),
+        /// after: 설정의 '찍은 뒤'(both · copy · editor), autoSave: 찍을 때마다 파일로도 저장.
+        internal static void Plan(string how, string after, bool autoSave, out bool copy, out bool edit, out bool save)
+        {
+            how = how ?? "";
+            copy = how == "copy" || (how == "" && after != "editor");
+            edit = how == "edit" || (how == "" && after != "copy");
+            save = how == "save" || (how == "" && autoSave);
+        }
+
         /// 찍은 그림을 설정대로 보낸다: 지난 영역 기억 → 최근 목록 → (파일 저장) → (복사) → (결과 창 또는 알림)
         internal static void Deliver(CaptureResult r, CaptureEditor from)
         {
             var s = AppSettings.Current;
-            string how = r.How ?? "";
-            bool copy = how == "copy" || (how == "" && s.CaptureAfter != "editor");
-            bool edit = how == "edit" || (how == "" && s.CaptureAfter != "copy");
-            bool save = how == "save" || (how == "" && s.CaptureAutoSave);
+            bool copy, edit, save;
+            Plan(r.How, s.CaptureAfter, s.CaptureAutoSave, out copy, out edit, out save);
             s.CaptureLast = FormatBox(r.Region);
             s.SaveQuietly();
             if (s.CaptureHistory) CaptureStore.Add(r);

@@ -32,7 +32,12 @@ namespace Bakkum
 
         readonly Dictionary<string, TextBox> captureKeyBoxes = new Dictionary<string, TextBox>();
         readonly Dictionary<string, TextBlock> captureKeyNotes = new Dictionary<string, TextBlock>();
+        readonly Dictionary<string, Button> captureKeyOffs = new Dictionary<string, Button>();
+        /// 줄 아래에 남겨 둘 알림(다른 줄에서 키를 옮겨 왔다 등). 그 줄의 키를 다시 고르면 지운다.
+        readonly Dictionary<string, string> captureKeyInfo = new Dictionary<string, string>();
         string recordingMode;
+        /// 방금 단축키로 정한 키. 이 키에서 손을 뗄 때까지는 단축키를 다시 걸지 않는다(누르고 있던 키가 바로 캡처를 띄우지 않게).
+        Key captureHeldKey = Key.None;
         TextBlock captureFolderText;
         Button captureFolderReset;
         Action captureKeysChanged;
@@ -49,6 +54,7 @@ namespace Bakkum
                     recordingMode = null;
                     CaptureKeys.Resume();
                 }
+                ReleaseHeldKey();
             };
             return new[]
             {
@@ -85,12 +91,23 @@ namespace Bakkum
                     Cursor = Cursors.Hand,
                     FontWeight = FontWeights.Bold,
                     Tag = "없음 · 눌러서 정하기",
-                    ToolTip = "누르고 쓸 키를 함께 누르세요 (Esc 취소 · Delete 끄기)"
+                    ToolTip = "누르고(키보드로는 Enter) 쓸 키를 함께 누르세요 · Esc 취소 · Delete 끄기"
                 };
                 InputMethod.SetIsInputMethodEnabled(box, false);
                 System.Windows.Automation.AutomationProperties.SetName(box, CaptureUi.LabelOf(mode) + " 단축키");
-                box.GotKeyboardFocus += delegate { StartRecording(mode); };
-                box.LostKeyboardFocus += delegate { StopRecording(mode); };
+                System.Windows.Automation.AutomationProperties.SetHelpText(box, "Enter를 누른 뒤 쓸 키를 함께 누르세요. Delete를 누르면 꺼요.");
+                // 누르면 키를 기다린다. Tab으로 지나갈 때는 기다리지 않는다(Enter·Space를 눌러야 기다린다).
+                box.PreviewMouseLeftButtonDown += delegate (object sender, MouseButtonEventArgs e)
+                {
+                    if (!box.IsKeyboardFocused) box.Focus();
+                    StartRecording(mode);
+                    e.Handled = true;
+                };
+                box.LostKeyboardFocus += delegate
+                {
+                    StopRecording(mode);
+                    ReleaseHeldKey();
+                };
                 box.PreviewKeyDown += delegate (object sender, KeyEventArgs e) { RecordKey(mode, e, false); };
                 box.PreviewKeyUp += delegate (object sender, KeyEventArgs e) { RecordKey(mode, e, true); };
                 captureKeyBoxes[mode] = box;
@@ -106,7 +123,8 @@ namespace Bakkum
                     Content = Theme.Glyph("close", 16, Theme.Ink3, 2)
                 };
                 System.Windows.Automation.AutomationProperties.SetName(off, CaptureUi.LabelOf(mode) + " 단축키 끄기");
-                off.Click += delegate { SetCaptureKey(mode, ""); };
+                off.Click += delegate { SetCaptureKey(mode, "", Key.None); };
+                captureKeyOffs[mode] = off;
                 right.Children.Add(off);
                 DockPanel.SetDock(right, Dock.Right);
                 row.Children.Add(right);
@@ -143,9 +161,15 @@ namespace Bakkum
                     box.Text = CaptureKeys.Pretty(CaptureKeys.TextOf(mode));
                     box.Tag = "없음 · 눌러서 정하기";
                 }
+                // 끌 키가 없는 줄에는 [끄기]를 보이지 않는다(자리는 남겨 줄을 맞춘다)
+                Button offButton;
+                if (captureKeyOffs.TryGetValue(mode, out offButton)) offButton.Visibility = CaptureKeys.TextOf(mode).Length > 0 ? Visibility.Visible : Visibility.Hidden;
+                if (recordingMode == mode) continue;
                 string bad = Demo ? null : CaptureKeys.FailedOf(mode);
-                if (bad != null && recordingMode != mode) KeyNote(mode, "다른 프로그램이 " + CaptureKeys.Pretty(bad) + "를 쓰고 있어서 이 키로는 찍을 수 없어요. 다른 키를 골라 주세요.");
-                else if (recordingMode != mode) KeyNote(mode, null);
+                string info;
+                if (bad != null) KeyNote(mode, "다른 프로그램이 " + CaptureKeys.Pretty(bad) + "를 쓰고 있어서 이 키로는 찍을 수 없어요. 다른 키를 골라 주세요.");
+                else if (captureKeyInfo.TryGetValue(mode, out info)) KeyNote(mode, info);
+                else KeyNote(mode, null);
             }
         }
 
@@ -166,7 +190,16 @@ namespace Bakkum
             var box = captureKeyBoxes[mode];
             box.Text = "";
             box.Tag = "쓸 키를 함께 누르세요";
+            captureKeyInfo.Remove(mode);
             KeyNote(mode, null);
+        }
+
+        /// 정한 키에서 손을 뗐다(또는 칸을 떠났다): 미뤄 둔 단축키를 다시 건다
+        void ReleaseHeldKey()
+        {
+            if (captureHeldKey == Key.None) return;
+            captureHeldKey = Key.None;
+            CaptureKeys.Resume();
         }
 
         void StopRecording(string mode)
@@ -177,57 +210,75 @@ namespace Bakkum
             RefreshCaptureKeys();
         }
 
-        /// 단축키 칸에서 누른 키. up: 뗄 때(PrtSc는 누를 때가 오지 않는다)
+        /// 단축키 칸에서 누르거나 뗀 키. up: 뗄 때(PrtSc는 누를 때가 오지 않는다)
         void RecordKey(string mode, KeyEventArgs e, bool up)
         {
-            if (recordingMode != mode) return;
-            Key k = CaptureKeys.RealKey(e);
-            var mods = Keyboard.Modifiers;
-            // Tab은 다음 칸으로(키보드로 다니는 사람이 갇히지 않게)
-            if (k == Key.Tab && (mods & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) == 0) return;
-            e.Handled = true;
+            if (TakeKey(mode, CaptureKeys.RealKey(e), Keyboard.Modifiers, up)) e.Handled = true;
+        }
+
+        /// 단축키 칸이 받은 키 하나(자동 시험도 이 길로 누른다). 이 칸이 삼켰으면 true.
+        /// 기다리는 중이 아니면 Enter·Space·F2로 기다리기 시작, Delete·Backspace로 끄기만 받는다(Tab·Esc는 지나간다).
+        internal bool TakeKey(string mode, Key k, ModifierKeys mods, bool up)
+        {
+            if (up && captureHeldKey != Key.None && k == captureHeldKey)
+            {
+                // 방금 정한 키에서 손을 뗐다: 이제 단축키를 다시 건다
+                ReleaseHeldKey();
+                return true;
+            }
+            if (recordingMode != mode)
+            {
+                if (up || mods != ModifierKeys.None) return false;
+                if (k == Key.Enter || k == Key.Space || k == Key.F2)
+                {
+                    StartRecording(mode);
+                    return true;
+                }
+                if (k == Key.Delete || k == Key.Back)
+                {
+                    SetCaptureKey(mode, "", Key.None);
+                    return true;
+                }
+                return false;
+            }
+            // 기다리는 중에도 Tab은 다음 칸으로(키보드로 다니는 사람이 갇히지 않게)
+            if (k == Key.Tab && (mods & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) == 0) return false;
             var box = captureKeyBoxes[mode];
             if (up)
             {
-                if (k != Key.PrintScreen) return;
+                if (k != Key.PrintScreen) return true;
             }
-            else if (k == Key.PrintScreen) return;
+            else if (k == Key.PrintScreen) return true;
             if (!up && mods == ModifierKeys.None && k == Key.Escape)
             {
-                Keyboard.ClearFocus();
-                FocusNext(box);
-                return;
+                StopRecording(mode);
+                return true;
             }
             if (!up && mods == ModifierKeys.None && (k == Key.Delete || k == Key.Back))
             {
-                SetCaptureKey(mode, "");
-                FocusNext(box);
-                return;
+                SetCaptureKey(mode, "", Key.None);
+                return true;
             }
             if (CaptureKeys.IsModifier(k))
             {
                 box.Tag = mods == ModifierKeys.None ? "쓸 키를 함께 누르세요" : CaptureKeys.PrettyMods(mods);
-                return;
+                return true;
             }
             string why = CaptureKeys.Problem(mods, k);
             if (why != null)
             {
                 KeyNote(mode, why);
-                return;
+                return true;
             }
-            SetCaptureKey(mode, CaptureKeys.Format(mods, k));
-            FocusNext(box);
+            // 뗄 때 온 키(PrtSc)는 이미 손을 뗐으니 바로 건다
+            SetCaptureKey(mode, CaptureKeys.Format(mods, k), up ? Key.None : k);
+            return true;
         }
 
-        /// 키를 정한 뒤 칸에서 나온다(다음에 누르는 키가 또 들어가지 않게)
-        void FocusNext(TextBox box)
-        {
-            var req = new TraversalRequest(FocusNavigationDirection.Next);
-            if (!box.MoveFocus(req)) Keyboard.ClearFocus();
-            if (box.IsKeyboardFocusWithin) Keyboard.ClearFocus();
-        }
-
-        void SetCaptureKey(string mode, string text)
+        /// mode의 단축키를 text로 정한다(""이면 끈다). 초점은 그 칸에 그대로 둔다
+        /// (다음 단추로 옮기면, 확인하려고 누른 Enter가 [끄기]를 눌러 방금 정한 키가 꺼진다).
+        /// held: 지금 누르고 있는 키. 그 키에서 손을 뗄 때까지 단축키 걸기를 미룬다.
+        void SetCaptureKey(string mode, string text, Key held)
         {
             string moved;
             var map = CaptureKeys.With(mode, text, out moved);
@@ -235,12 +286,60 @@ namespace Bakkum
             if (recordingMode == mode)
             {
                 recordingMode = null;
-                CaptureKeys.Resume();
+                if (held != Key.None && captureHeldKey == Key.None) captureHeldKey = held;
+                else CaptureKeys.Resume();
             }
+            if (moved != null) captureKeyInfo[mode] = CaptureUi.LabelOf(moved) + "에 있던 키를 여기로 옮겼어요.";
+            else captureKeyInfo.Remove(mode);
             s.CaptureKeys = map;
             Save();
             RefreshCaptureKeys();
-            if (moved != null) KeyNote(mode, CaptureUi.LabelOf(moved) + "에 있던 키를 여기로 옮겼어요.");
+        }
+
+        // ── 시험용 ──
+
+        /// mode 칸에 보이는 글
+        internal string CaptureKeyTextForTest(string mode)
+        {
+            return captureKeyBoxes[mode].Text;
+        }
+
+        /// mode의 단축키 칸(시험이 마우스·키 누름을 그대로 보낸다)
+        internal TextBox CaptureKeyBoxForTest(string mode)
+        {
+            return captureKeyBoxes[mode];
+        }
+
+        /// mode 줄의 [끄기] 단추가 보이는지
+        internal bool CaptureKeyOffShownForTest(string mode)
+        {
+            return captureKeyOffs[mode].Visibility == Visibility.Visible;
+        }
+
+        /// mode 줄 아래에 보이는 알림 글(없으면 ""). 줄바꿈을 막으려고 끼운 보이지 않는 붙임 글자는 뺀다.
+        internal string CaptureKeyNoteForTest(string mode)
+        {
+            var note = captureKeyNotes[mode];
+            return note.Visibility == Visibility.Visible ? note.Text.Replace(((char)0x2060).ToString(), "") : "";
+        }
+
+        /// 키를 기다리는 줄(없으면 null)
+        internal string RecordingForTest
+        {
+            get { return recordingMode; }
+        }
+
+        /// 칸을 떠났다(초점을 잃었다)
+        internal void LeaveCaptureKeyForTest(string mode)
+        {
+            StopRecording(mode);
+            ReleaseHeldKey();
+        }
+
+        /// mode 줄의 [끄기] 단추를 눌렀다
+        internal void ClearCaptureKeyForTest(string mode)
+        {
+            SetCaptureKey(mode, "", Key.None);
         }
 
         // ── 찍은 뒤 ──
