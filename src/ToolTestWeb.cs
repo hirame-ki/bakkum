@@ -374,6 +374,18 @@ var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isInter
             var np = RunJob("pdf", "go", new[] { noNet }, null);
             Check("꾸밈을 못 가져오면 PDF는 글자 문서로 만들고 알린다", PdfWords(Out1(np)).Contains("인터넷 꾸밈 둘째 장") && np.Notes.Any(n => n.Contains("인터넷")), string.Join(" / ", np.Notes));
 
+            // ── 하다가 취소 ──
+            var stopJob = WebJob(keyDeck);
+            var stopClock = Stopwatch.StartNew();
+            bool stopped = false;
+            using (new System.Threading.Timer(delegate { stopJob.Cancelled = true; }, null, 1200, System.Threading.Timeout.Infinite))
+            {
+                try { HtmlPage.Capture(stopJob, keyDeck); }
+                catch (OperationCanceledException) { stopped = true; }
+                finally { stopJob.ReleaseResources(); }
+            }
+            Check("찍는 중에 취소하면 바로 그만둔다", stopped && stopClock.Elapsed.TotalSeconds < 6, (stopped ? "그만둠" : "끝까지 감") + " · " + stopClock.Elapsed.TotalSeconds.ToString("0.0") + "초");
+
             // ── 쓰고 난 빈 프로필은 남기지 않는다 ──
             string root = Path.Combine(AppInfo.CacheDir, "web");
             int left = Directory.Exists(root) ? Directory.GetDirectories(root, "p-*").Length : 0;

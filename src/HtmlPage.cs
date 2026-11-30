@@ -30,6 +30,8 @@ namespace Bakkum
         public string Text = "";
         /// 뒤에서 다시 눌러 담는 일(끝나면 Image가 찬다)
         internal Task Packing;
+        /// 브라우저가 빨리 만든 그림(다시 눌러 담기 전)
+        internal byte[] Raw;
     }
 
     public sealed class WebCapture
@@ -592,6 +594,30 @@ namespace Bakkum
             return sb.ToString();
         }
 
+        static readonly SemaphoreSlim PackGate = new SemaphoreSlim(2);
+        static int packing;
+
+        /// 이 장을 결과에 넣고, 그림을 뒤에서 다시 눌러 담는다(그동안 다음 장으로 넘어간다).
+        /// 한꺼번에 둘까지만 눌러 메모리를 아낀다(4K 그림 한 장을 펼치면 33MB쯤). 밀린 것이 여섯 장을 넘으면 따라올 때까지 기다린다.
+        static void Keep(WebCapture cap, WebSlide s)
+        {
+            cap.Slides.Add(s);
+            byte[] raw = s.Raw;
+            s.Raw = null;
+            while (Volatile.Read(ref packing) >= 6) Thread.Sleep(20);
+            Interlocked.Increment(ref packing);
+            s.Packing = Task.Factory.StartNew(delegate
+            {
+                PackGate.Wait();
+                try { Encode(s, raw); }
+                finally
+                {
+                    PackGate.Release();
+                    Interlocked.Decrement(ref packing);
+                }
+            });
+        }
+
         static WebSlide Shoot(WebShot web, byte[] fastPng, bool withInfo)
         {
             var s = new WebSlide();
@@ -602,8 +628,8 @@ namespace Bakkum
                 s.Title = Tidy(Json.S(d, "title"));
                 s.Text = Tidy(Json.S(d, "text"));
             }
-            // 다시 누르기는 뒤에서 한다(그동안 다음 장으로 넘어간다).
-            s.Packing = Task.Factory.StartNew(delegate { Encode(s, fastPng); });
+            // 다시 눌러 담기는 이 장을 남기기로 했을 때 한다(Keep). 한 장 안에서 다시 찍으면 앞의 것은 버린다.
+            s.Raw = fastPng;
             return s;
         }
 
@@ -797,7 +823,7 @@ namespace Bakkum
                 {
                     // 다른 장으로 넘어갔다. 앞 장은 마지막에 찍어 둔 화면(다 나온 모습)으로 남긴다.
                     if (to.Length > 0 && seen.Contains(to)) break;
-                    cap.Slides.Add(cur);
+                    Keep(cap, cur);
                     if (to.Length > 0) seen.Add(to);
                     ident = to;
                     cur = Shoot(web, Snap(web, true), true);
@@ -811,7 +837,7 @@ namespace Bakkum
                         // 장을 가릴 수 없는 슬라이드: 바뀐 화면마다 한 장으로 둔다(빠뜨리는 것보다 낫다).
                         // 앞에서 본 화면으로 돌아왔으면 한 바퀴 돈 것이다.
                         if (!next.NoisyS && !next.NoisyG && !seen.Add(StateOf(next.At))) break;
-                        cap.Slides.Add(cur);
+                        Keep(cap, cur);
                         report(next.At);
                     }
                     cur = Shoot(web, Snap(web, true), true);
@@ -826,7 +852,7 @@ namespace Bakkum
                 else if (++idle >= 2) break;
                 now = next;
             }
-            cap.Slides.Add(cur);
+            Keep(cap, cur);
             cap.Mode = cap.Slides.Count > 1 ? "slides" : "single";
         }
 
@@ -876,7 +902,7 @@ namespace Bakkum
                 int pos = (int)Num(s, "pos"), off = (int)Num(s, "off"), len = (int)Num(s, "len");
                 var d = ScrollTo(web, pos);
                 byte[] png = vertical ? Snap(web, fx + d[0], fy + d[1] + off, fw, Math.Min(len, fh - off), true) : Snap(web, fx + d[0] + off, fy + d[1], Math.Min(len, fw - off), fh, true);
-                cap.Slides.Add(Shoot(web, png, true));
+                Keep(cap, Shoot(web, png, true));
             }
             cap.Mode = "sections";
         }
@@ -907,7 +933,7 @@ namespace Bakkum
                     int found;
                     if (int.TryParse(web.Eval("__bk.cut(" + y + "," + want + ")", 20000), NumberStyles.Integer, CultureInfo.InvariantCulture, out found) && found > y && found <= want) cut = found;
                 }
-                cap.Slides.Add(Shoot(web, Snap(web, fx + d[0], fy + d[1] + (y - pos), fw, cut - y, true), false));
+                Keep(cap, Shoot(web, Snap(web, fx + d[0], fy + d[1] + (y - pos), fw, cut - y, true), false));
                 y = cut;
             }
             cap.Mode = cap.Slides.Count > 1 ? "page" : "single";

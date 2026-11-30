@@ -52,6 +52,23 @@ namespace Bakkum
         /// 쪽에 먼저 심는 도우미 스크립트를 넣었는지(HtmlPage가 쓴다)
         internal bool Prepared;
 
+        /// 그만두라고 했는지(작업의 [취소]). 기다리는 동안 틈틈이 보고, 그렇다면 OperationCanceledException으로 나간다.
+        internal Func<bool> Cancelled;
+
+        /// ms 동안 기다린다. 됐으면 true, 시간이 다 됐으면 false. 기다리는 중에 취소되면 바로 나간다.
+        bool Wait(WaitHandle h, int ms)
+        {
+            var until = DateTime.UtcNow.AddMilliseconds(ms);
+            while (true)
+            {
+                int left = (int)Math.Min(200, (until - DateTime.UtcNow).TotalMilliseconds);
+                if (h.WaitOne(Math.Max(0, left))) return true;
+                var c = Cancelled;
+                if (c != null && c()) throw new OperationCanceledException();
+                if (DateTime.UtcNow >= until) return false;
+            }
+        }
+
         /// 받는 것이 끝나지 않아 기다리기를 그만둔 적이 있는지(느린 서버·끊긴 인터넷)
         public bool Stuck
         {
@@ -163,6 +180,7 @@ namespace Bakkum
                 try
                 {
                     w = new WebShot(exe);
+                    if (job != null) w.Cancelled = () => job.Cancelled;
                     w.Attach();
                     return w;
                 }
@@ -424,7 +442,14 @@ namespace Bakkum
                 lock (pending) pending.Remove(id);
                 throw new WebShotException("closed");
             }
-            if (!w.Done.WaitOne(timeoutMs))
+            bool answered;
+            try { answered = Wait(w.Done, timeoutMs); }
+            catch (OperationCanceledException)
+            {
+                lock (pending) pending.Remove(id);
+                throw;
+            }
+            if (!answered)
             {
                 lock (pending) pending.Remove(id);
                 throw new TimeoutException(method);
@@ -497,7 +522,7 @@ namespace Bakkum
             budgetDone.Reset();
             string policy = stuckNet ? "advance" : "pauseIfNetworkFetchesPending";
             Call("Emulation.setVirtualTimePolicy", "{\"policy\":\"" + policy + "\",\"budget\":" + virtualMs + "}");
-            bool ok = budgetDone.WaitOne(realMs);
+            bool ok = Wait(budgetDone, realMs);
             if (!Alive) throw new WebShotException(crashed ? "crashed" : "closed");
             if (!ok)
             {

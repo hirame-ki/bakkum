@@ -50,6 +50,11 @@ Additional terms under section 7 of the GNU GPL version 3:
 
  - 한컴오피스(한글·한셀·한쇼), Microsoft Office(Word·Excel·PowerPoint):
    PC에 설치된 프로그램을 그대로 불러 파일을 바꿉니다.
+ - Microsoft Edge·Google Chrome·네이버 웨일(HTML을 화면 그대로 바꿀 때만):
+   PC에 설치된 브라우저를 창 없이 불러 HTML 슬라이드의 화면을 찍습니다.
+   선생님이 쓰는 브라우저 프로필(로그인·방문 기록)은 쓰지 않고, 그때그때
+   빈 프로필로 켠 뒤 지웁니다. 그 HTML이 인터넷에서 가져오게 되어 있는
+   글꼴·스타일·스크립트는 브라우저가 가져옵니다.
  - 윈도우 글자 인식(Windows.Media.Ocr)·PDF 보기(Windows.Data.Pdf)·
    영상 처리(Media Foundation)·얼굴 찾기·목소리·카메라·기계 학습(Windows ML):
    윈도우에 들어 있는 기능을 부릅니다.
@@ -111,10 +116,11 @@ Additional terms under section 7 of the GNU GPL version 3:
 ========================================================================
 
 "한글", "한컴", "HWP", "HWPX"는 한글과컴퓨터의 등록 상표입니다.
-"Microsoft", "Windows", "Word", "Excel", "PowerPoint"는 Microsoft Corporation의 상표입니다.
+"Microsoft", "Windows", "Word", "Excel", "PowerPoint", "Edge"는 Microsoft Corporation의 상표입니다.
 "ChatGPT", "OpenAI"는 OpenAI의 상표입니다.
 "Claude", "Claude Code", "Anthropic"은 Anthropic의 상표입니다.
-"Gemini", "Google"은 Google LLC의 상표입니다.
+"Gemini", "Google", "Chrome"은 Google LLC의 상표입니다.
+"웨일", "네이버"는 네이버 주식회사의 상표입니다.
 "OpenRouter"는 OpenRouter의 상표입니다.
 이 이름들은 바꿈이 어떤 파일·프로그램·서비스와 함께 쓰이는지 알리는 데에만 씁니다.
 바꿈은 이 회사들과 관계가 없고, 이 회사들이 후원하거나 보증하지 않습니다.
