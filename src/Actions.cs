@@ -502,6 +502,8 @@ namespace Bakkum
                         AddOnce(opts, ToMd());
                         AddOnce(opts, ToBook());
                         AddOnce(opts, ToTxt());
+                        // HTML 슬라이드를 화면 그대로 PPT로(장마다 모션이 다 끝난 모습을 그림으로). 있던 칸의 번호가 밀리지 않게 맨 뒤에 둔다.
+                        AddOnce(opts, new ActionOption("pptx", "PPT로", "화면 그대로"));
                         break;
                     case ".md":
                     case ".markdown":

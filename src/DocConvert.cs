@@ -621,7 +621,13 @@ namespace Bakkum
         {
             // 옛 PPT(.ppt)·한쇼(.show)는 파워포인트·한쇼로 열어 PPTX로 저장한다(모양 그대로)
             Func<string, bool> deck = f => !picture && (Formats.Ext(f) == ".ppt" || Formats.Ext(f) == ".show");
-            var list = Only(job, files, f => deck(f) || Formats.KindOf(f) == Kind.Image || Formats.KindOf(f) == Kind.Pdf || Formats.KindOf(f) == Kind.Hwp || Formats.KindOf(f) == Kind.Word || Formats.KindOf(f) == Kind.Excel);
+            var list = Only(job, files, f => deck(f) || HtmlPage.IsHtml(f) || Formats.KindOf(f) == Kind.Image || Formats.KindOf(f) == Kind.Pdf || Formats.KindOf(f) == Kind.Hwp || Formats.KindOf(f) == Kind.Word || Formats.KindOf(f) == Kind.Excel);
+            // HTML(슬라이드·웹 문서)은 창 없는 브라우저로 화면 그대로 찍어 넣는다
+            var webs = list.Where(HtmlPage.IsHtml).ToList();
+            Conversions.EachFile(job, webs, "화면 그대로 PPT로 옮기는 중", delegate (string f) { HtmlPage.ToPptx(job, f); });
+            list = list.Where(f => !HtmlPage.IsHtml(f)).ToList();
+            // 브라우저를 닫고 다음 종류로(오피스·한글과 한꺼번에 떠 있지 않게)
+            if (webs.Count > 0 && list.Count > 0) job.ReleaseResources();
             var decks = list.Where(deck).ToList();
             Conversions.EachFile(job, decks, "PPTX로 바꾸는 중", delegate (string f)
             {

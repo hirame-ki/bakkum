@@ -484,7 +484,7 @@ namespace Bakkum
             Check("형식 칸: 워드", opts("a.docx") == "hwp,hwpx,pptx,md,html,epub,txt", opts("a.docx"));
             Check("형식 칸: 표", opts("a.csv") == "xlsx,tsv,ods" && opts("a.xlsx") == "csv,tsv,ods" && opts("a.ods") == "xlsx,csv,tsv" && opts("a.tsv") == "xlsx,csv,ods", opts("a.csv") + " / " + opts("a.xlsx") + " / " + opts("a.ods") + " / " + opts("a.tsv"));
             Check("형식 칸: 자막", opts("a.srt") == "vtt,txt" && opts("a.vtt") == "srt,txt", opts("a.srt"));
-            Check("형식 칸: 글자·마크다운·HTML", opts("a.txt") == "docx,hwp,hwpx,epub" && opts("a.md") == "docx,html,epub,txt" && opts("a.html") == "docx,md,epub,txt", opts("a.txt"));
+            Check("형식 칸: 글자·마크다운·HTML", opts("a.txt") == "docx,hwp,hwpx,epub" && opts("a.md") == "docx,html,epub,txt" && opts("a.html") == "docx,md,epub,txt,pptx", opts("a.txt") + " / " + opts("a.html"));
             // 일부만 옮겨지는 변환은 고를 때 작은 줄로 미리 알린다
             Func<string[], string, string> sub = delegate (string[] names, string id)
             {
