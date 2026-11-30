@@ -504,7 +504,9 @@ namespace Bakkum
             Finish(web);
             var p = ReadProbe(web);
             bool lastS = false, lastG = false;
-            for (int i = 0; i < 8; i++)
+            // 한 글자씩 찍히는 글처럼 오래 걸리는 모션도 끝까지 가게 넉넉히(모두 18초쯤) 감는다. 진짜 시간으로는 한 번에 몇 ms다.
+            // 그래도 계속 바뀌면 스스로 움직이는 화면(시계·떠다니는 장식)으로 본다.
+            for (int i = 0; i < 24; i++)
             {
                 Advance(web, 700, 5000);
                 web.Eval("__bk.finish()", 8000);
