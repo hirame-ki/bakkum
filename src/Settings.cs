@@ -56,6 +56,36 @@ namespace Bakkum
         public string RecordCam { get; set; }
         /// 지난번에 고른 화면 녹화 영역 비율: free · 16:9 · 9:16 · 1:1 · 4:5 · 4:3 · 3:4
         public string RecordRatio { get; set; }
+        /// 화면 캡처 단축키: 방식 이름(smart · area · window · unit · full · fixed · last · history) → "Ctrl+Shift+X" 같은 글. 빈 글이면 끔.
+        public System.Collections.Generic.Dictionary<string, string> CaptureKeys { get; set; }
+        /// 캡처한 뒤: both(복사 + 결과 창) · copy(복사만) · editor(결과 창만)
+        public string CaptureAfter { get; set; }
+        /// 끌기를 마치거나 칸을 누르면 확인 없이 바로 찍기
+        public bool CaptureQuick { get; set; }
+        /// 마우스 포인터도 같이 찍기
+        public bool CaptureCursor { get; set; }
+        /// 고를 때 확대경 보이기
+        public bool CaptureMagnifier { get; set; }
+        /// 찍을 때마다 파일로도 저장
+        public bool CaptureAutoSave { get; set; }
+        /// 캡처 저장 폴더(빈 글이면 사진 폴더\바꿈 캡처)
+        public string CaptureFolder { get; set; }
+        /// 캡처 저장 형식: png · jpg
+        public string CaptureFormat { get; set; }
+        /// 최근 캡처 목록(이 PC에만, 최근 100개) 남기기
+        public bool CaptureHistory { get; set; }
+        /// 크기 지정 캡처의 크기(실제 픽셀)
+        public int CaptureFixedW { get; set; }
+        public int CaptureFixedH { get; set; }
+        /// 시간 두고 캡처할 때 기다릴 초
+        public int CaptureDelay { get; set; }
+        /// 지난번에 찍은 곳 "x,y,w,h"(실제 픽셀)
+        public string CaptureLast { get; set; }
+        /// 전체 화면 캡처에 모든 모니터를 한 장으로
+        public bool CaptureAllScreens { get; set; }
+        /// 결과 창에서 지난번에 쓴 색(0xRRGGBB)과 굵기 단계(1~5)
+        public uint CaptureInk { get; set; }
+        public int CaptureStroke { get; set; }
         /// 화면 스타일(Look.Styles의 Id). 바꾸면 다시 켤 때 보인다.
         public string UiStyle { get; set; }
         /// 색감(Look.Moods의 Id). 빈 값이면 기본 색감
@@ -82,6 +112,22 @@ namespace Bakkum
             RecordSound = "none";
             RecordCam = "none";
             RecordRatio = "free";
+            CaptureKeys = new System.Collections.Generic.Dictionary<string, string> { { "smart", "Ctrl+Shift+X" } };
+            CaptureAfter = "both";
+            CaptureQuick = false;
+            CaptureCursor = false;
+            CaptureMagnifier = true;
+            CaptureAutoSave = false;
+            CaptureFolder = "";
+            CaptureFormat = "png";
+            CaptureHistory = true;
+            CaptureFixedW = 800;
+            CaptureFixedH = 600;
+            CaptureDelay = 3;
+            CaptureLast = "";
+            CaptureAllScreens = false;
+            CaptureInk = 0xF03E3E;
+            CaptureStroke = 3;
             UiStyle = "paper";
             UiMood = "";
             UsageOff = false;

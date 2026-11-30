@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Bakkum - Copyright (C) 2026 hirame.ki, moonsune.zip - additional terms under GPL-3.0 section 7 apply, see NOTICE.txt
-// 설정 창: 왼쪽 메뉴(메뉴 모양 · 메뉴 칸 · 메뉴를 띄우는 키 · AI 연결 · 그 밖에)에서 고른 쪽 하나만 오른쪽에 보인다.
+// 설정 창: 왼쪽 메뉴(메뉴 모양 · 메뉴 칸 · 메뉴를 띄우는 키 · 화면 캡처 · AI 연결 · 그 밖에)에서 고른 쪽 하나만 오른쪽에 보인다.
 // 바꾸면 바로 적용되고, [설정 완료]로 닫아야 남는다. 창의 X로 닫으면 열 때의 값으로 되돌린다(2026-11-10 사용자 요청).
 // 디자인(DESIGN.md): 책상색 바탕, 쪽마다 색 칩 머리 + 흰 카드. 고른 메뉴는 흰 면 + 그 색 테두리.
 // AI 연결은 고르면 펼쳐지는 카드: 고른 카드는 그 연결의 색 테두리와 색 그림자로 떠오른다.
@@ -22,7 +22,7 @@ using System.Windows.Threading;
 
 namespace Bakkum
 {
-    public class SettingsWindow : Window
+    public partial class SettingsWindow : Window
     {
         /// 그림으로 확인할 때: 네트워크·Claude Code를 부르지 않고 보기용 상태를 쓴다. 설정도 저장하지 않는다.
         public static bool Demo;
@@ -65,7 +65,7 @@ namespace Bakkum
         // 쪽은 모두 처음에 만들어 두고 보이기만 바꾼다(AI 상태 확인·시험이 쪽과 상관없이 돌게).
 
         /// 왼쪽 메뉴 차례. 다른 곳에서 설정을 열 때 이 이름으로 쪽을 고른다(예: App.OpenSettings("ai")).
-        public static readonly string[] PageIds = { "shape", "slots", "key", "ai", "other" };
+        public static readonly string[] PageIds = { "shape", "slots", "key", "capture", "ai", "other" };
         static string lastPage = "shape";
 
         readonly List<RadioButton> navs = new List<RadioButton>();
@@ -103,12 +103,14 @@ namespace Bakkum
             nav.Children.Add(NavItem("shape", "모양·스타일", Theme.Purple, "shape"));
             nav.Children.Add(NavItem("slots", "메뉴 칸", Theme.Yellow, "star"));
             nav.Children.Add(NavItem("key", "메뉴를 띄우는 키", Theme.Orange, "key"));
+            nav.Children.Add(NavItem("capture", "화면 캡처", Theme.Indigo, "capture"));
             nav.Children.Add(NavItem("ai", "AI 연결", Theme.Blue, "spark"));
             nav.Children.Add(NavItem("other", "그 밖에", Theme.Green, "check"));
 
             pages.Add(Page(Theme.DialogHead("모양·스타일", "메뉴 모양과 화면 스타일·색감을 골라요.", Theme.Purple, "shape"), TitledCard("메뉴 모양", ShapeSection()), TitledCard("화면 스타일과 색감", StyleSection())));
             pages.Add(Page(Theme.DialogHead("메뉴 칸", "메뉴에 나올 칸과 차례를 정해요.", Theme.Yellow, "star"), Card(SlotSection())));
             pages.Add(Page(keyHead, Card(KeySection())));
+            pages.Add(Page(Theme.DialogHead("화면 캡처", "단축키와 찍은 뒤 할 일, 영역을 고를 때의 도움, 최근 캡처 목록을 정해요.", Theme.Indigo, "capture"), CaptureCards()));
             pages.Add(Page(Theme.DialogHead("AI 연결", "'AI로' 칸의 요약·번역·문제 만들기와 글자 뽑기의 'AI로'에 써요. 선생님 계정을 이어 쓰고, 보낼 때마다 먼저 물어봐요.", Theme.Blue, "spark"), Card(AiSection())));
             pages.Add(Page(Theme.DialogHead("그 밖에", "켤 때와 다 된 뒤, 새 버전 알림, 이용자 수 알리기, 이 프로그램 정보를 모았어요.", Theme.Green, "check"), OtherCards()));
 
@@ -153,7 +155,7 @@ namespace Bakkum
             };
         }
 
-        /// 왼쪽 판: 로고 + '설정' + 버전, 그 아래 메뉴 다섯 줄, 맨 아래 구석에 만든 사람
+        /// 왼쪽 판: 로고 + '설정' + 버전, 그 아래 메뉴 여섯 줄, 맨 아래 구석에 만든 사람
         static FrameworkElement Sidebar(StackPanel nav)
         {
             // 행 [위 | 빈칸 | 만든 사람]: 창이 낮으면 메뉴 줄이 아니라 아래 구석이 먼저 잘린다. Tab도 메뉴 다음에 온다.
@@ -287,7 +289,7 @@ namespace Bakkum
             return Theme.Card(stack, 24);
         }
 
-        /// 쪽 고르기(shape · slots · key · ai · other). 모르는 이름이면 첫 쪽.
+        /// 쪽 고르기(shape · slots · key · capture · ai · other). 모르는 이름이면 첫 쪽.
         public void ShowPage(string id)
         {
             int at = Array.IndexOf(PageIds, id);
@@ -327,6 +329,11 @@ namespace Bakkum
         {
             string menuShape, triggerKey, aiProvider, uiStyle, uiMood;
             bool anySource, startWithWindows, revealResult, claudeMetered, orNoTraining, autoOrder, checkUpdates;
+            // 화면 캡처 쪽
+            Dictionary<string, string> captureKeys;
+            string captureAfter, captureFolder, captureFormat;
+            bool captureQuick, captureCursor, captureMagnifier, captureAutoSave, captureHistory, captureAllScreens;
+            int captureFixedW, captureFixedH, captureDelay;
             List<string> slotOrder, hiddenSlots;
 
             public static Choices Of(AppSettings s)
@@ -346,7 +353,20 @@ namespace Bakkum
                     autoOrder = s.AutoOrder,
                     checkUpdates = s.CheckUpdates,
                     slotOrder = s.SlotOrder == null ? new List<string>() : new List<string>(s.SlotOrder),
-                    hiddenSlots = s.HiddenSlots == null ? new List<string>() : new List<string>(s.HiddenSlots)
+                    hiddenSlots = s.HiddenSlots == null ? new List<string>() : new List<string>(s.HiddenSlots),
+                    captureKeys = s.CaptureKeys == null ? null : new Dictionary<string, string>(s.CaptureKeys),
+                    captureAfter = s.CaptureAfter,
+                    captureFolder = s.CaptureFolder,
+                    captureFormat = s.CaptureFormat,
+                    captureQuick = s.CaptureQuick,
+                    captureCursor = s.CaptureCursor,
+                    captureMagnifier = s.CaptureMagnifier,
+                    captureAutoSave = s.CaptureAutoSave,
+                    captureHistory = s.CaptureHistory,
+                    captureAllScreens = s.CaptureAllScreens,
+                    captureFixedW = s.CaptureFixedW,
+                    captureFixedH = s.CaptureFixedH,
+                    captureDelay = s.CaptureDelay
                 };
             }
 
@@ -356,6 +376,11 @@ namespace Bakkum
                     && anySource == o.anySource && startWithWindows == o.startWithWindows && revealResult == o.revealResult
                     && claudeMetered == o.claudeMetered && orNoTraining == o.orNoTraining && autoOrder == o.autoOrder
                     && checkUpdates == o.checkUpdates
+                    && CaptureKeys.Signature(captureKeys) == CaptureKeys.Signature(o.captureKeys)
+                    && captureAfter == o.captureAfter && (captureFolder ?? "") == (o.captureFolder ?? "") && captureFormat == o.captureFormat
+                    && captureQuick == o.captureQuick && captureCursor == o.captureCursor && captureMagnifier == o.captureMagnifier
+                    && captureAutoSave == o.captureAutoSave && captureHistory == o.captureHistory && captureAllScreens == o.captureAllScreens
+                    && captureFixedW == o.captureFixedW && captureFixedH == o.captureFixedH && captureDelay == o.captureDelay
                     && System.Linq.Enumerable.SequenceEqual(slotOrder, o.slotOrder)
                     && System.Linq.Enumerable.SequenceEqual(System.Linq.Enumerable.OrderBy(hiddenSlots, x => x), System.Linq.Enumerable.OrderBy(o.hiddenSlots, x => x));
             }
@@ -376,6 +401,19 @@ namespace Bakkum
                 s.CheckUpdates = checkUpdates;
                 s.SlotOrder = new List<string>(slotOrder);
                 s.HiddenSlots = new List<string>(hiddenSlots);
+                s.CaptureKeys = captureKeys == null ? null : new Dictionary<string, string>(captureKeys);
+                s.CaptureAfter = captureAfter;
+                s.CaptureFolder = captureFolder;
+                s.CaptureFormat = captureFormat;
+                s.CaptureQuick = captureQuick;
+                s.CaptureCursor = captureCursor;
+                s.CaptureMagnifier = captureMagnifier;
+                s.CaptureAutoSave = captureAutoSave;
+                s.CaptureHistory = captureHistory;
+                s.CaptureAllScreens = captureAllScreens;
+                s.CaptureFixedW = captureFixedW;
+                s.CaptureFixedH = captureFixedH;
+                s.CaptureDelay = captureDelay;
             }
         }
 

@@ -19,6 +19,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 
 $refs = @(
     "$wpf\PresentationCore.dll", "$wpf\PresentationFramework.dll", "$wpf\WindowsBase.dll",
+    "$wpf\UIAutomationClient.dll", "$wpf\UIAutomationTypes.dll",
     "$fw\System.Xaml.dll", "$fw\System.dll", "$fw\System.Core.dll", "$fw\System.Xml.dll",
     "$fw\Microsoft.CSharp.dll", "$fw\System.Drawing.dll", "$fw\System.Windows.Forms.dll",
     "$fw\System.Security.dll", "$fw\System.Web.Extensions.dll", "$fw\System.Runtime.WindowsRuntime.dll",
