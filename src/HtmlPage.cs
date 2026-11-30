@@ -180,10 +180,11 @@ namespace Bakkum
     return Promise.all(jobs).then(function () { return '1'; }, function () { return '0'; });
   };
   B.tune = function () {
-    try { if (window.Reveal && window.Reveal.configure) window.Reveal.configure({ controls: false, autoSlide: 0, autoPlayMedia: false }); } catch (e) {}
+    var key = 0;
+    try { if (window.Reveal && window.Reveal.configure) { window.Reveal.configure({ controls: false, autoSlide: 0, autoPlayMedia: false }); key = 1; } } catch (e) {}
     var unloaded = 0;
     try { [].forEach.call(document.querySelectorAll('link[rel~=stylesheet][href^=http]'), function (l) { if (!l.sheet) unloaded++; }); } catch (e) {}
-    return JSON.stringify({ looks: document.querySelectorAll('link[rel~=stylesheet][href^=http], script[src^=http]').length, unloaded: unloaded, title: document.title || '' });
+    return JSON.stringify({ looks: document.querySelectorAll('link[rel~=stylesheet][href^=http], script[src^=http]').length, unloaded: unloaded, key: key, title: document.title || '' });
   };
   B.finish = function () {
     var n = 0;
@@ -237,9 +238,31 @@ namespace Bakkum
     var ps = el ? peersOf(el) : [];
     return JSON.stringify({ id: el ? pathOf(el) : '', total: ps.length, index: ps.indexOf(el), s: String(hs), g: String(hg), hash: location.hash || '', sx: Math.round(window.scrollX), sy: Math.round(window.scrollY) });
   };
-  B.info = function () {
+  // 지금 장의 내용이 든 요소. 장을 가리는 요소(current)가 내용을 담고 있으면 그것,
+  // 배경 층처럼 내용이 없는 것이면 화면 맨 위에 보이는 것에서 가장 가까운 장 모양 요소(section·article·slide·page·step).
+  function content() {
     dims();
-    var el = current(), notes = [];
+    var el = current(), tops = [];
+    var pts = [[0.5, 0.5], [0.5, 0.3], [0.5, 0.7], [0.3, 0.5], [0.7, 0.5], [0.3, 0.3], [0.7, 0.7]];
+    for (var k = 0; k < pts.length; k++) {
+      var els = document.elementsFromPoint(W * pts[k][0], H * pts[k][1]);
+      for (var i = 0; i < els.length; i++) {
+        if (els[i] === document.documentElement || els[i] === document.body || !shown(els[i])) continue;
+        if (tops.indexOf(els[i]) < 0) tops.push(els[i]);
+        break;
+      }
+    }
+    // 글이 든 것이어야 내용이다(배경 층도 제 속의 빈 요소가 맨 위에 보일 수 있다)
+    function worded(x) { return clean(x.innerText).length > 0; }
+    if (el && worded(el)) for (var a = 0; a < tops.length; a++) if (el.contains(tops[a])) return el;
+    for (var b = 0; b < tops.length; b++) {
+      var n = tops[b].closest('section, article, .slide, .page, .step');
+      if (n && n !== document.body && worded(n)) return n;
+    }
+    return el;
+  }
+  B.info = function () {
+    var el = content(), notes = [];
     var bg = '';
     try {
       var c = getComputedStyle(document.body).backgroundColor, m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/.exec(c);
@@ -249,6 +272,9 @@ namespace Bakkum
     if (el) {
       [].forEach.call(el.querySelectorAll('aside.notes, .notes, .speaker-notes, .presenter-notes, .speakernotes'), function (n) {
         if (n.tagName !== 'ASIDE' && n.getClientRects().length) return;
+        // 위아래로 이어진 장 묶음에서는 안쪽 다른 장의 노트를 빼고 이 장의 것만
+        var owner = n.parentElement && n.parentElement.closest('section, article, .slide, .page, .step');
+        if (owner && owner !== el && el.contains(owner)) return;
         var t = clean(n.textContent);
         if (t) notes.push(t);
       });
@@ -605,6 +631,8 @@ namespace Bakkum
             public Dictionary<string, object> Scroll;
             public int ViewW, ViewH;
             public string Background = "FFFFFF";
+            /// 먼저 눌러 볼 키(NextKeys의 번호). 도구에 따라 →가 일부 장을 건너뛴다.
+            public int FirstKey;
         }
 
         /// 4:3으로 만든 슬라이드인지 파일 앞부분에서 본다(그러면 화면도 4:3으로 찍는다).
@@ -646,6 +674,7 @@ namespace Bakkum
             catch (TimeoutException) { Log.Write("글꼴·그림 기다리기 시간 초과"); }
             var tune = Json.Parse(web.Eval("__bk.tune()", 8000) ?? "{}");
             // 인터넷에서 가져오는 꾸밈(스타일·스크립트) 가운데 못 받은 것: 실패했다고 알려 온 것 + 기다리다 그만둔 스타일
+            o.FirstKey = Math.Max(0, Math.Min(NextKeys.Length - 1, Json.I(tune, "key")));
             int looks = Json.I(tune, "looks"), missing = web.FailedLooks + (web.Stuck ? Json.I(tune, "unloaded") : 0);
             if (missing > 0)
             {
@@ -676,7 +705,7 @@ namespace Bakkum
                 var sections = Json.A(o.Scroll, "sections");
                 if (o.Axis.Length > 0 && sections != null && sections.Length >= 2) Sections(job, web, file, o, cap, sections);
                 else if (o.Axis == "y") Pages(job, web, file, o, cap);
-                else Walk(job, web, file, cap);
+                else Walk(job, web, file, cap, o.FirstKey);
                 WaitEncoded(job, cap);
                 if (cap.Slides.Count == 0) throw new UserFacingException("찍을 화면이 없는 HTML이에요.");
                 if (cap.Truncated) job.Note(Util.ShortName(file) + ": 너무 길어서 " + cap.Slides.Count + "장까지만 담았어요.");
@@ -697,7 +726,7 @@ namespace Bakkum
         }
 
         /// 키로 넘기는 슬라이드: →(안 되면 스페이스·PageDown·↓·Enter, 그래도 안 되면 클릭)로 한 걸음씩 가며 찍는다.
-        static void Walk(Job job, WebShot web, string file, WebCapture cap)
+        static void Walk(Job job, WebShot web, string file, WebCapture cap, int firstKey)
         {
             var started = DateTime.UtcNow;
             var seen = new HashSet<string>();
@@ -728,8 +757,10 @@ namespace Bakkum
                 {
                     // 넘기는 키를 찾는다. 하나씩 눌러 보고 화면이 바뀌는 첫 키를 쓴다.
                     bool unsure = false;
-                    for (int k = 0; k < NextKeys.Length && changed != true; k++)
+                    for (int t = 0; t < NextKeys.Length && changed != true; t++)
                     {
+                        // 귀띔받은 키부터, 그다음은 차례대로
+                        int k = t == 0 ? firstKey : t <= firstKey ? t - 1 : t;
                         Press(web, k);
                         presses++;
                         next = Settle(web, 1500);
@@ -940,7 +971,7 @@ namespace Bakkum
                 var sections = Json.A(o.Scroll, "sections");
                 if (o.Axis.Length > 0 && sections != null && sections.Length >= 2) Sections(job, web, file, o, cap, sections);
                 else if (o.Axis == "y") return "";
-                else Walk(job, web, file, cap);
+                else Walk(job, web, file, cap, o.FirstKey);
                 // 한 장뿐이면 넘기지 못했거나 슬라이드가 아니다. 한 장만 담아 내용을 빠뜨리느니 글자 문서로 만든다.
                 if (cap.Slides.Count < 2) return "";
                 WaitEncoded(job, cap);
