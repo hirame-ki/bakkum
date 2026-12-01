@@ -80,7 +80,19 @@ namespace Bakkum
                     if (from != null) from.Reveal();
                     return;
                 }
-                CaptureZoom.Start(mode);
+                if (wait <= 0)
+                {
+                    CaptureZoom.Start(mode);
+                    return;
+                }
+                // 메뉴·알림 영역에서: 메뉴가 화면에서 사라진 뒤에 얼린다
+                var later = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(wait) };
+                later.Tick += delegate
+                {
+                    later.Stop();
+                    CaptureZoom.Start(mode);
+                };
+                later.Start();
                 return;
             }
             if (RecordUi.Active && !RecordUi.Recording)
