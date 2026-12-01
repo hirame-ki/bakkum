@@ -65,6 +65,35 @@ namespace Bakkum
             bool took = ses.HandleKey(Key.P, NoMods);
             Check("고르기 화면: 고른 뒤 P를 누르면 '화면에 고정'으로 찍는다", took && ended == 1 && got != null && got.How == "pin" && got.Region == new Box(174, 204, 952, 300), got == null ? "없음" : got.How + " " + got.Region);
 
+            // '찍어서 고정'으로 시작했으면 Enter만 눌러도 고정으로 찍는다(설정의 '찍은 뒤'와 상관없이)
+            got = null;
+            ended = 0;
+            ses = new CaptureSession(desk, "smart", true, "pin");
+            ses.Done = delegate (CaptureResult r)
+            {
+                got = r;
+                ended++;
+            };
+            ses.MoveTo(new Point(700, 300));
+            ses.PressAt(new Point(700, 300), 1);
+            ses.ReleaseAt(new Point(700, 300), null);
+            ses.HandleKey(Key.Enter, NoMods);
+            bool byStart = ended == 1 && got != null && got.How == "pin";
+            got = null;
+            ended = 0;
+            ses = new CaptureSession(desk, "smart", true, "pin");
+            ses.Done = delegate (CaptureResult r)
+            {
+                got = r;
+                ended++;
+            };
+            ses.MoveTo(new Point(700, 300));
+            ses.PressAt(new Point(700, 300), 1);
+            ses.ReleaseAt(new Point(700, 300), null);
+            ses.HandleKey(Key.C, Ctrl);
+            Check("찍어서 고정으로 시작하면 Enter만 눌러도 고정으로 찍고, Ctrl+C(복사만)는 그대로 복사만 한다", byStart && ended == 1 && got != null && got.How == "copy"
+                && CaptureUi.StartIds.Contains("pin") && CaptureUi.LabelOf("pin") == "찍어서 고정" && CaptureKeys.Modes.SequenceEqual(CaptureUi.StartIds), got == null ? "없음" : got.How);
+
             // 고정 창(화면 밖에 띄운다)
             CapturePin.CloseAll();
             var img = PinPattern(600, 300);

@@ -2616,15 +2616,15 @@ namespace Bakkum
         void ShowModes(FrameworkElement target)
         {
             var items = new List<CapMenuItem>();
-            string[] ids = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "last", "delay", "history" };
-            string[] glyphs = { "capture", "crop", "frame", "target", "image", "resize", "scroll", "undo", "clock", "book" };
+            string[] ids = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "pin", "last", "delay", "history" };
+            string[] glyphs = { "capture", "crop", "frame", "target", "image", "resize", "scroll", "pin", "undo", "clock", "book" };
             for (int i = 0; i < ids.Length; i++)
             {
                 string id = ids[i];
                 string key = CaptureUi.KeyOf(id);
                 if (id == "smart" && string.IsNullOrEmpty(key)) key = "Ctrl+N";
                 items.Add(new CapMenuItem { Text = CaptureUi.LabelOf(id), Glyph = glyphs[i], Key = key, Run = delegate { NewCapture(id); } });
-                if (id == "scroll") items.Add(null);
+                if (id == "pin") items.Add(null);
             }
             CapMenu.Show(target, items, false);
         }

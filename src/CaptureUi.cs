@@ -21,9 +21,9 @@ namespace Bakkum
 {
     public static class CaptureUi
     {
-        /// 시작 방식: 새 캡처 · 직접 지정 · 창 · 단위 영역 · 전체 화면 · 크기 지정 · 스크롤 캡처 · 지난 영역 · 시간 두고 · 캡처 목록
-        public static readonly string[] StartIds = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "last", "delay", "history" };
-        public static readonly string[] StartLabels = { "새 캡처", "직접 지정", "창", "단위 영역", "전체 화면", "크기 지정", "스크롤 캡처", "지난 영역 다시", "시간 두고 캡처", "캡처 목록" };
+        /// 시작 방식: 새 캡처 · 직접 지정 · 창 · 단위 영역 · 전체 화면 · 크기 지정 · 스크롤 캡처 · 찍어서 고정 · 지난 영역 · 시간 두고 · 캡처 목록
+        public static readonly string[] StartIds = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "pin", "last", "delay", "history" };
+        public static readonly string[] StartLabels = { "새 캡처", "직접 지정", "창", "단위 영역", "전체 화면", "크기 지정", "스크롤 캡처", "찍어서 고정", "지난 영역 다시", "시간 두고 캡처", "캡처 목록" };
 
         static CaptureSession session;
         static CaptureCountdown countdown;
@@ -165,7 +165,8 @@ namespace Bakkum
             }
             try
             {
-                session = new CaptureSession(desk, mode, false);
+                // 찍어서 고정: 새 캡처처럼 고르고, 찍으면 설정과 상관없이 화면에 고정한다
+                session = mode == "pin" ? new CaptureSession(desk, "smart", false, "pin") : new CaptureSession(desk, mode, false);
                 session.Done = delegate (CaptureResult r)
                 {
                     session = null;

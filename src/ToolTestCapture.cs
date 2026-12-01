@@ -728,7 +728,7 @@ namespace Bakkum
             var off = CaptureKeys.With("smart", "", out moved);
             st.CaptureKeys = off;
             Check("끄면 꺼진 채로 남는다(처음 키가 되살아나지 않는다)", off != null && moved == null && CaptureKeys.Current().Count == 0 && CaptureKeys.TextOf("smart") == "", null);
-            Check("표를 한 줄 글로(열 때 값과 견준다)", CaptureKeys.Signature(map) == "smart=|area=Ctrl+Shift+X|window=|unit=|full=|fixed=|scroll=|last=|delay=|history=" && CaptureKeys.Signature(map) != CaptureKeys.Signature(off), CaptureKeys.Signature(map));
+            Check("표를 한 줄 글로(열 때 값과 견준다)", CaptureKeys.Signature(map) == "smart=|area=Ctrl+Shift+X|window=|unit=|full=|fixed=|scroll=|pin=|last=|delay=|history=" && CaptureKeys.Signature(map) != CaptureKeys.Signature(off), CaptureKeys.Signature(map));
             st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+X" }, { "area", "ctrl+shift+x" }, { "window", "Ctrl+C" }, { "없는방식", "F9" }, { "full", "f9" } };
             var cur = CaptureKeys.Current();
             Check("설정 파일의 겹친 키·잘못된 키·모르는 방식은 뺀다", cur.Count == 2 && cur["smart"] == "Ctrl+Shift+X" && cur["full"] == "F9", string.Join(",", cur.Select(kv => kv.Key + "=" + kv.Value)));
@@ -1111,7 +1111,7 @@ namespace Bakkum
             var opts = a.OptionsFor(new List<string>());
             string ids = string.Join(",", opts.Select(o => o.Id));
             Check("메뉴 칸 이름은 '화면 캡처·녹화'(칸 수는 그대로)", a.Label == "화면 캡처·녹화" && MenuAction.All.Count(x => x.Id == "record") == 1 && MenuAction.All.Count(x => x.Id == "capture") == 0, a.Label);
-            Check("칸을 누르면 캡처 방식 아홉 가지·캡처 목록·화면 녹화가 나온다", ids == "smart,area,window,unit,full,fixed,scroll,last,delay,history,record" && opts.First(o => o.Id == "scroll").Label == "스크롤 캡처", ids);
+            Check("칸을 누르면 캡처 방식 열 가지·캡처 목록·화면 녹화가 나온다", ids == "smart,area,window,unit,full,fixed,scroll,pin,last,delay,history,record" && opts.First(o => o.Id == "scroll").Label == "스크롤 캡처" && opts.First(o => o.Id == "pin").Label == "찍어서 고정", ids);
             Func<string, ActionOption> of = id => opts.First(o => o.Id == id);
             Check("단축키를 정한 방식은 그 키를, 아니면 설명을 보여 준다", of("smart").Sub == "Ctrl+Shift+X" && of("full").Sub == "F9" && of("area").Sub == "끌어서 고르기" && of("smart").Label == "새 캡처", of("smart").Sub + " / " + of("area").Sub);
             Check("크기 지정·시간 두고는 설정한 값을 보여 준다", of("fixed").Sub == "1280 × 720" && of("delay").Sub == "5초 뒤에" && of("history").Sub == "최근 100장" && of("record").Label == "화면 녹화", of("fixed").Sub + " / " + of("delay").Sub);
