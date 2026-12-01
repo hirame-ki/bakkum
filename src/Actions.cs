@@ -368,6 +368,8 @@ namespace Bakkum
             opts.Add(one("fixed", "크기 지정", fw + " × " + fh));
             opts.Add(one("scroll", "스크롤 캡처", "긴 화면을 한 장으로"));
             opts.Add(one("pin", "찍어서 고정", "화면에 띄워 두기"));
+            opts.Add(one("zoom", "화면 확대", "크게 보여 주기"));
+            opts.Add(one("draw", "화면에 그리기", "펜·네모·화살표"));
             opts.Add(one("last", "지난 영역", "같은 곳 다시"));
             opts.Add(one("delay", "시간 두고", delay + "초 뒤에"));
             opts.Add(one("history", "캡처 목록", "최근 " + CaptureStore.MaxItems + "장"));

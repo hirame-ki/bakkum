@@ -436,7 +436,6 @@ namespace Bakkum
     sealed class CapInkLayer : FrameworkElement
     {
         public CapInk Ink;
-        public Func<string, ImageSource> Blurred;
 
         protected override void OnRender(DrawingContext dc)
         {
@@ -444,7 +443,7 @@ namespace Bakkum
             double kx = ActualWidth / Ink.ImgW, ky = ActualHeight / Ink.ImgH;
             dc.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)));
             dc.PushTransform(new ScaleTransform(kx, ky));
-            Ink.Paint(dc, 1 / kx, Blurred);
+            Ink.Paint(dc, 1 / kx, null);
             dc.Pop();
             dc.Pop();
         }

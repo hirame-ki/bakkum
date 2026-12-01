@@ -27,11 +27,18 @@ namespace Bakkum
                 InkChecks();
                 PinBarPlaceChecks();
                 PinMarkChecks();
+                ZoomMathChecks();
+                ZoomWindowChecks();
+                ZoomDrawChecks();
+                ZoomSettingChecks();
                 DrawPictures();
             }
             finally
             {
                 st.CaptureFolder = folder0;
+                st.CaptureKeys = null;
+                CaptureZoom.CopyHookForTest = null;
+                CaptureZoom.MoveCursorHookForTest = null;
                 CapturePin.CopyHookForTest = null;
                 CapturePin.ScreenForTest = null;
                 CapturePin.CloseAll();
@@ -409,9 +416,398 @@ namespace Bakkum
             }
         }
 
+        // ── 화면 확대 · 화면에 그리기 ──
+
+        /// 가짜 모니터 그림: 파랑 = x, 초록 = y(256마다 되풀이), 빨강 = 4픽셀 바둑판(흐리게 칠하면 가운데 값이 된다)
+        static byte[] ZoomPattern(int w, int h)
+        {
+            var px = new byte[w * h * 4];
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int i = (y * w + x) * 4;
+                    px[i] = (byte)(x & 255);
+                    px[i + 1] = (byte)(y & 255);
+                    px[i + 2] = (byte)(((x / 4 + y / 4) & 1) * 255);
+                    px[i + 3] = 255;
+                }
+            }
+            return px;
+        }
+
+        static CaptureScreen ZoomScreen(System.Drawing.Rectangle real, double scale)
+        {
+            return CaptureDesk.Fake(new List<System.Drawing.Rectangle> { real }, new List<byte[]> { ZoomPattern(real.Width, real.Height) }, scale).Screens[0];
+        }
+
+        static void ZoomMathChecks()
+        {
+            Rect v = ZoomMath.View(1920, 1080, new Point(960, 540), 2);
+            Check("화면 확대: 2배로 가운데를 보면 보이는 곳은 가운데 960×540", Near(v, 480, 270, 960, 540), InkR(v));
+            bool stays = true;
+            string bad = "";
+            foreach (var m in new[] { new Point(0, 0), new Point(123, 987), new Point(1919, 5), new Point(1920, 1080), new Point(700.5, 300.25) })
+            {
+                foreach (double z in new[] { 1.25, 2, 3.7, 16 })
+                {
+                    Rect r = ZoomMath.View(1920, 1080, m, z);
+                    double sx = (m.X - r.X) * z, sy = (m.Y - r.Y) * z;
+                    bool inside = r.X >= -1e-9 && r.Y >= -1e-9 && r.Right <= 1920 + 1e-9 && r.Bottom <= 1080 + 1e-9;
+                    if (Math.Abs(sx - m.X) > 1e-6 || Math.Abs(sy - m.Y) > 1e-6 || !inside)
+                    {
+                        stays = false;
+                        bad = m + " " + z + " → " + InkR(r);
+                    }
+                }
+            }
+            Check("화면 확대: 마우스 아래 픽셀은 마우스 아래에 그대로 남고, 보이는 곳은 화면 밖으로 나가지 않는다(가장자리까지 볼 수 있다)", stays, bad);
+            Rect outside = ZoomMath.View(1920, 1080, new Point(-50, 2000), 2);
+            Rect one = ZoomMath.View(1920, 1080, new Point(500, 500), 1);
+            Check("화면 확대: 마우스가 모니터 밖이면 가장자리로 맞추고, 1배는 화면 전체", Near(outside, 0, 540, 960, 540) && Near(one, 0, 0, 1920, 1080), InkR(outside));
+            Check("화면 확대: 휠 한 칸 1.25배, 1배~16배 사이", Math.Abs(ZoomMath.Wheel(2, 1) - 2.5) < 1e-9 && ZoomMath.Wheel(16, 1) == 16 && ZoomMath.Wheel(1, -1) == 1 && ZoomMath.Wheel(1.25, -1) == 1 && ZoomMath.Clamp(double.NaN) == 1 && ZoomMath.Clamp(40) == 16,
+                ZoomMath.Wheel(2, 1).ToString());
+            Check("화면 확대: 처음 배율은 고를 수 있는 값만(모르는 값은 2배)", ZoomMath.StartOf(1.75) == 1.75 && ZoomMath.StartOf(4) == 4 && ZoomMath.StartOf(7) == 2 && ZoomMath.StartOf(0) == 2 && ZoomMath.Starts.Length == 6, null);
+            Point img = ZoomMath.ToImage(new Rect(480, 270, 960, 540), 1280, new Point(640, 360));
+            Check("화면 확대: 창의 점(150% 화면의 창 좌표) → 그림 픽셀", Math.Abs(img.X - 960) < 1e-9 && Math.Abs(img.Y - 540) < 1e-9, img.ToString());
+            Check("화면 확대: 부드럽게 움직이는 곡선은 0에서 시작해 1에서 끝난다", ZoomMath.Ease(0) == 0 && ZoomMath.Ease(1) == 1 && Math.Abs(ZoomMath.Ease(0.5) - 0.5) < 1e-9 && ZoomMath.Ease(2) == 1, null);
+
+            Check("화면에 그리기: 끌기 = 펜, Shift = 곧은 선, Ctrl = 네모, Tab = 동그라미, Ctrl+Shift = 화살표",
+                DrawKeys.ToolFor(false, false, false) == "" && DrawKeys.ToolFor(false, true, false) == "line" && DrawKeys.ToolFor(true, false, false) == "rect" && DrawKeys.ToolFor(false, false, true) == "oval" && DrawKeys.ToolFor(true, true, false) == "arrow" && DrawKeys.ToolFor(true, true, true) == "arrow", null);
+            string keys = string.Join(",", DrawKeys.Keys.Select(k => k.ToString() + "=" + DrawKeys.Names[DrawKeys.ColorIndex(k)]));
+            Check("화면에 그리기: 색 키 R 빨강 · G 초록 · B 파랑 · O 주황 · Y 노랑 · P 분홍 · W 흰색 · K 검정(결과 창과 같은 색)", keys == "R=빨강,G=초록,B=파랑,O=주황,Y=노랑,P=분홍,W=흰색,K=검정" && DrawKeys.ColorIndex(Key.Q) < 0
+                && DrawKeys.Colors[0] == CaptureEditor.Palette[0] && DrawKeys.Colors[3] == CaptureEditor.Palette[1] && DrawKeys.Colors[7] == CaptureEditor.Palette[6], keys);
+            Check("화면에 그리기: 굵기는 여덟 단계 안에서", DrawKeys.Widen(0, -1) == 0 && DrawKeys.Widen(7, 1) == 7 && DrawKeys.Widen(2, 1) == 3, null);
+        }
+
+        static void ZoomWindowChecks()
+        {
+            var st = AppSettings.Current;
+            BitmapSource copied = null;
+            CaptureZoom.CopyHookForTest = delegate (BitmapSource b)
+            {
+                copied = b;
+                return true;
+            };
+            st.CaptureFolder = P("draw_saved");
+            // 150% 모니터(1920×1080 픽셀 = 창 좌표 1280×720)
+            var sc = ZoomScreen(new System.Drawing.Rectangle(0, 0, 1920, 1080), 1.5);
+            var z = CaptureZoom.ForTest(sc, new Point(640, 360), "zoom", 2, false);
+            try
+            {
+                Check("화면 확대: 처음 배율(2배)로 마우스 자리를 크게 본다", z.ModeForTest == "zoom" && z.ZoomForTest == 2 && Near(z.ViewForTest, 480, 270, 960, 540) && z.HintTitle() == "화면 확대 · 2배", InkR(z.ViewForTest) + " · " + z.HintTitle());
+                z.MovedTo(new Point(0, 0), false);
+                Rect tl = z.ViewForTest;
+                z.MovedTo(new Point(1280, 720), false);
+                Rect br = z.ViewForTest;
+                Check("화면 확대: 마우스를 움직이면 보는 곳이 따라가고, 구석까지 볼 수 있다", Near(tl, 0, 0, 960, 540) && Near(br, 960, 540, 960, 540), InkR(tl) + " / " + InkR(br));
+                z.MovedTo(new Point(640, 360), false);
+                z.Wheel(120, ModifierKeys.None);
+                double w1 = z.ZoomForTest;
+                z.HandleKey(Key.Up, NoMods);
+                double up = z.ZoomForTest;
+                z.HandleKey(Key.Down, NoMods);
+                for (int i = 0; i < 30; i++) z.Wheel(120, ModifierKeys.None);
+                double most = z.ZoomForTest;
+                for (int i = 0; i < 30; i++) z.Wheel(-120, ModifierKeys.None);
+                double least = z.ZoomForTest;
+                Check("화면 확대: 휠·↑↓로 배율을 바꾸고 1배~16배에서 멈춘다", Math.Abs(w1 - 2.5) < 1e-9 && Math.Abs(up - 3.125) < 1e-9 && most == 16 && least == 1, w1 + " " + up + " " + most + " " + least);
+                z.Wheel(120, ModifierKeys.None);
+                z.Wheel(120, ModifierKeys.None);
+                z.Wheel(120, ModifierKeys.None);
+                // 1.25^3 = 1.953 → 가운데에서 복사
+                copied = null;
+                bool c = z.HandleKey(Key.C, Ctrl);
+                var outB = copied == null ? null : Bgra.From(copied);
+                Rect view = z.ViewForTest;
+                bool right = false;
+                string px = "";
+                if (outB != null)
+                {
+                    // 복사한 그림의 (0,0)은 보이는 곳의 왼쪽 위 픽셀
+                    int i = 0;
+                    int wantB = (int)Math.Floor(view.X) & 255, wantG = (int)Math.Floor(view.Y) & 255;
+                    right = Math.Abs(outB.P[i] - wantB) <= 3 && Math.Abs(outB.P[i + 1] - wantG) <= 3;
+                    px = outB.P[i] + "," + outB.P[i + 1] + " (바라는 값 " + wantB + "," + wantG + ")";
+                }
+                Check("화면 확대: Ctrl+C로 크게 본 화면을 모니터 크기 그대로 복사한다", c && outB != null && outB.W == 1920 && outB.H == 1080 && right && z.TagForTest.StartsWith("복사했어요", StringComparison.Ordinal), px + " · " + z.TagForTest);
+                bool s = z.HandleKey(Key.S, Ctrl);
+                Check("화면 확대: Ctrl+S로 캡처 폴더에 저장한다", s && z.LastSavedForTest != null && File.Exists(z.LastSavedForTest) && Path.GetFileName(z.LastSavedForTest).StartsWith("캡처 ", StringComparison.Ordinal), z.LastSavedForTest == null ? "없음" : Path.GetFileName(z.LastSavedForTest));
+
+                // Ctrl+Shift+C: 끌어서 고른 곳만. 고르는 동안 보는 곳은 그대로
+                Rect before = z.ViewForTest;
+                z.HandleKey(Key.C, Ctrl | Shift);
+                bool picking = z.ModeForTest == "pick";
+                copied = null;
+                z.PressAt(new Point(100, 100), NoMods, false);
+                z.MovedTo(new Point(400, 250), true);
+                bool frozen = z.ViewForTest == before;
+                z.ReleaseAt(new Point(400, 250));
+                Check("화면 확대: Ctrl+Shift+C로 끌어서 고른 곳만 복사한다(고르는 동안 화면은 멈춰 있다)", picking && frozen && copied != null && copied.PixelWidth == 450 && copied.PixelHeight == 225 && z.ModeForTest == "zoom", copied == null ? "없음" : copied.PixelWidth + "×" + copied.PixelHeight);
+                z.HandleKey(Key.S, Ctrl | Shift);
+                bool savePick = z.ModeForTest == "pick" && z.HintTitle() == "저장할 곳 고르기";
+                z.PressAt(new Point(10, 10), NoMods, false);
+                z.ReleaseAt(new Point(12, 11));
+                bool tooSmall = z.ModeForTest == "zoom";
+                z.HandleKey(Key.S, Ctrl | Shift);
+                z.HandleKey(Key.Escape, NoMods);
+                Check("화면 확대: Ctrl+Shift+S도 고르기로, 너무 작게 고르거나 Esc면 그만두고 확대로 돌아간다(끝내지 않는다)", savePick && tooSmall && z.ModeForTest == "zoom" && !z.FinishedForTest, z.ModeForTest);
+                bool f1 = z.HandleKey(Key.F1, NoMods) && !z.HintShownForTest;
+                z.HandleKey(Key.F1, NoMods);
+                Check("화면 확대: F1로 키 안내를 숨기고 다시 보인다", f1 && z.HintShownForTest, null);
+                z.RightClick();
+                Check("화면 확대: 오른쪽 클릭으로 끝낸다", z.FinishedForTest, null);
+            }
+            catch (Exception ex)
+            {
+                Check("화면 확대 창", false, ex.GetType().Name + ": " + ex.Message + " @ " + ex.TargetSite);
+            }
+            finally
+            {
+                try { z.Close(); }
+                catch (InvalidOperationException) { }
+            }
+
+            // 부드럽게 움직이기: 1배에서 처음 배율까지 미끄러지듯
+            var g = CaptureZoom.ForTest(sc, new Point(640, 360), "zoom", 3, true);
+            double z0 = g.ZoomForTest;
+            g.GlideForTest(ZoomMath.Glide / 2);
+            double mid = g.ZoomForTest;
+            g.GlideForTest(ZoomMath.Glide * 3);
+            Check("화면 확대: '부드럽게 움직이기'면 1배에서 3배까지 천천히 커진다", z0 == 1 && mid > 1.5 && mid < 2.5 && g.ZoomForTest == 3 && g.HintTitle() == "화면 확대 · 3배", z0 + " → " + mid.ToString("0.00") + " → " + g.ZoomForTest);
+            g.HandleKey(Key.Escape, NoMods);
+            Check("화면 확대: Esc로 끝낸다", g.FinishedForTest, null);
+            try { g.Close(); }
+            catch (InvalidOperationException) { }
+        }
+
+        static void ZoomDrawChecks()
+        {
+            var st = AppSettings.Current;
+            BitmapSource copied = null;
+            CaptureZoom.CopyHookForTest = delegate (BitmapSource b)
+            {
+                copied = b;
+                return true;
+            };
+            var moves = new List<Point>();
+            CaptureZoom.MoveCursorHookForTest = delegate (Point p) { moves.Add(p); };
+            var sc = ZoomScreen(new System.Drawing.Rectangle(0, 0, 1920, 1080), 1.5);
+            var z = CaptureZoom.ForTest(sc, new Point(640, 360), "zoom", 2, false);
+            try
+            {
+                // 확대한 채 누르면 그 모습 그대로 그리기로(바로 펜으로 그린다)
+                z.PressAt(new Point(640, 360), NoMods, false);
+                bool entered = z.ModeForTest == "draw" && z.InkForTest.Busy;
+                z.MovedTo(new Point(700, 400), true);
+                z.ReleaseAt(new Point(700, 400));
+                var pen = z.InkForTest.State.Marks.FirstOrDefault();
+                Check("화면에 그리기: 확대 중에 누르면 그 자리에서 그리기로 넘어가 펜으로 그린다(그림 픽셀, 화면에서 굵기 4점)", entered && pen != null && pen.Kind == CapKind.Pen && Math.Abs(pen.Points[0].X - 960) < 1e-6 && Math.Abs(pen.Points[0].Y - 540) < 1e-6 && Math.Abs(pen.Size - 3) < 1e-6 && pen.Rgb == 0xF03E3E,
+                    pen == null ? "없음" : pen.Points[0] + " 굵기 " + pen.Size);
+                Rect fixedView = z.ViewForTest;
+                z.MovedTo(new Point(0, 0), false);
+                z.Wheel(120, ModifierKeys.None);
+                Check("화면에 그리기: 그리는 동안은 확대한 화면이 움직이지 않는다(휠도 배율을 바꾸지 않는다)", z.ViewForTest == fixedView && z.ZoomForTest == 2, InkR(z.ViewForTest));
+
+                Func<ModifierKeys, bool, CapMark> drag = delegate (ModifierKeys mods, bool tab)
+                {
+                    z.PressAt(new Point(100, 100), mods, tab);
+                    z.MovedTo(new Point(300, 200), true);
+                    z.ReleaseAt(new Point(300, 200));
+                    return z.InkForTest.State.Marks.Last();
+                };
+                var line = drag(Shift, false);
+                var rect = drag(Ctrl, false);
+                var oval = drag(NoMods, true);
+                var arrow = drag(Ctrl | Shift, false);
+                Check("화면에 그리기: Shift = 곧은 선, Ctrl = 네모, Tab = 동그라미, Ctrl+Shift = 화살표",
+                    line.Kind == CapKind.Line && rect.Kind == CapKind.Rect && oval.Kind == CapKind.Oval && arrow.Kind == CapKind.Arrow && Near(rect.Area, 555, 345, 150, 75) && z.InkForTest.Selected == null,
+                    line.Kind + " " + rect.Kind + " " + oval.Kind + " " + arrow.Kind + " · " + InkR(rect.Area));
+
+                z.HandleKey(Key.G, NoMods);
+                var green = drag(NoMods, false);
+                z.HandleKey(Key.Y, Shift);
+                var marker = drag(NoMods, false);
+                bool hintMarker = z.HintTitle().Contains("형광펜 · 노랑");
+                z.HandleKey(Key.P, NoMods);
+                var pink = drag(NoMods, false);
+                Check("화면에 그리기: 색 키로 펜 색을, Shift+색 키로 그 색의 형광펜을(색 키만 누르면 다시 펜)",
+                    green.Kind == CapKind.Pen && green.Rgb == 0x40C057 && marker.Kind == CapKind.Marker && marker.Rgb == 0xFAB005 && Math.Abs(marker.Size - 9) < 1e-6 && pink.Kind == CapKind.Pen && pink.Rgb == 0xE64980 && hintMarker,
+                    green.Rgb.ToString("X6") + " " + marker.Kind + ":" + marker.Rgb.ToString("X6") + ":" + marker.Size + " " + pink.Rgb.ToString("X6"));
+
+                z.Wheel(120, Ctrl);
+                int w1 = z.WidthForTest;
+                z.HandleKey(Key.Up, Ctrl);
+                int w2 = z.WidthForTest;
+                var thick = drag(NoMods, false);
+                for (int i = 0; i < 12; i++) z.HandleKey(Key.Down, Ctrl);
+                Check("화면에 그리기: Ctrl+휠·Ctrl+↑↓로 굵기를 바꾼다(가장 가는 데서 멈춘다)", w1 == 3 && w2 == 4 && Math.Abs(thick.Size - 8 / (1280.0 / 960)) < 1e-6 && z.WidthForTest == 0, w1 + " " + w2 + " " + thick.Size);
+                z.HandleKey(Key.Up, Ctrl);
+                z.HandleKey(Key.Up, Ctrl);
+
+                // 흐리게 칠하기: 지나간 자리의 바둑판(빨강 0·255)이 가운데 값이 된다
+                var before = Bgra.From(z.SnapshotForTest());
+                z.HandleKey(Key.X, NoMods);
+                z.PressAt(new Point(200, 500), NoMods, false);
+                z.MovedTo(new Point(400, 500), true);
+                z.ReleaseAt(new Point(400, 500));
+                var blur = z.InkForTest.State.Marks.Last();
+                var after = Bgra.From(z.SnapshotForTest());
+                // 창 (300,500) = 그림 (225+..)? 출력 그림은 모니터 크기: 창 좌표 × 1.5
+                int ox = 450, oy = 750, oi = (oy * after.W + ox) * 4;
+                int r0 = before.P[oi + 2], r1 = after.P[oi + 2];
+                z.HandleKey(Key.X, Shift);
+                string strong = z.PenForTest;
+                Check("화면에 그리기: X는 지나간 자리를 흐리게, Shift+X는 더 세게(얼린 화면 픽셀을 흐린 것으로 칠한다)", blur.Kind == CapKind.Pen && blur.Style == "blur" && (r0 == 0 || r0 == 255) && r1 > 50 && r1 < 205 && strong == "blur2",
+                    "빨강 " + r0 + " → " + r1 + " · " + strong);
+                z.HandleKey(Key.R, NoMods);
+
+                // 되돌리기 · 모두 지우기 · 번호
+                int n = z.InkForTest.State.Marks.Count;
+                z.HandleKey(Key.Z, Ctrl);
+                bool undone = z.InkForTest.State.Marks.Count == n - 1;
+                z.HandleKey(Key.E, NoMods);
+                bool cleared = z.InkForTest.State.Marks.Count == 0;
+                z.HandleKey(Key.Z, Ctrl);
+                Check("화면에 그리기: Ctrl+Z 되돌리기, E 모두 지우기(이것도 되돌린다)", undone && cleared && z.InkForTest.State.Marks.Count == n - 1, n + " → " + z.InkForTest.State.Marks.Count);
+                z.HandleKey(Key.E, NoMods);
+                z.MovedTo(new Point(320, 180), false);
+                z.HandleKey(Key.N, NoMods);
+                z.MovedTo(new Point(420, 180), false);
+                z.HandleKey(Key.N, NoMods);
+                var steps = z.InkForTest.State.Marks.Where(x => x.Kind == CapKind.Step).ToList();
+                Check("화면에 그리기: N을 누르면 마우스 자리에 번호 1·2", steps.Count == 2 && steps[0].Number == 1 && steps[1].Number == 2 && Math.Abs(steps[0].X1 - 720) < 1e-6 && Math.Abs(steps[0].Y1 - 405) < 1e-6, steps.Count + "개");
+
+                z.HandleKey(Key.Space, NoMods);
+                Check("화면에 그리기: Space로 마우스를 이 모니터 가운데로", moves.Count == 1 && moves[0] == new Point(960, 540), moves.Count > 0 ? moves[0].ToString() : "없음");
+
+                // 그린 것이 복사에 들어간다
+                copied = null;
+                z.HandleKey(Key.C, Ctrl);
+                Check("화면에 그리기: Ctrl+C로 그린 것까지 모니터 크기로 복사한다", copied != null && copied.PixelWidth == 1920 && copied.PixelHeight == 1080, copied == null ? "없음" : copied.PixelWidth + "×" + copied.PixelHeight);
+
+                // 다른 단축키가 이 창으로 온다: 새 캡처 키(Ctrl+Shift+S로 정해 둔 경우)는 '골라서 저장'
+                st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+S" } };
+                z.FromHotkey("smart");
+                bool routed = z.ModeForTest == "pick" && z.HintTitle() == "저장할 곳 고르기";
+                z.HandleKey(Key.Escape, NoMods);
+                st.CaptureKeys = null;
+                Check("화면에 그리기: 떠 있는 동안 새 캡처 키는 이 창의 키로 받는다(Ctrl+Shift+S = 골라서 저장)", routed && z.ModeForTest == "draw", z.ModeForTest);
+
+                string text = z.HintText();
+                Check("화면에 그리기: 키 안내에 쓰는 법이 다 있다", text.Contains("Shift 곧은 선") && text.Contains("Ctrl 네모") && text.Contains("Tab 동그라미") && text.Contains("Ctrl+Shift 화살표") && text.Contains("Shift+색 형광펜") && text.Contains("X 흐리게") && text.Contains("N 번호")
+                    && text.Contains("Ctrl+Z 되돌리기") && text.Contains("E 모두 지우기") && text.Contains("Space 가운데로") && text.Contains("오른쪽 클릭 확대로"), text);
+
+                // 오른쪽 클릭: 확대에서 왔으면 확대로(그린 것은 지운다)
+                z.RightClick();
+                Check("화면에 그리기: 확대에서 들어왔으면 오른쪽 클릭으로 확대로 돌아간다(그린 것은 지운다)", z.ModeForTest == "zoom" && !z.InkForTest.HasMarks && !z.FinishedForTest, z.ModeForTest);
+                z.PressAt(new Point(640, 360), NoMods, false);
+                z.ReleaseAt(new Point(640, 360));
+                z.FromHotkey("zoom");
+                Check("화면에 그리기: 떠 있을 때 단축키를 다시 누르면 끝낸다", z.FinishedForTest, null);
+            }
+            catch (Exception ex)
+            {
+                Check("화면에 그리기 창", false, ex.GetType().Name + ": " + ex.Message + " @ " + ex.TargetSite);
+            }
+            finally
+            {
+                try { z.Close(); }
+                catch (InvalidOperationException) { }
+            }
+
+            // 바로 그리기(단축키): 1배, 125% 모니터가 왼쪽 위(음수 좌표)에 있을 때
+            var left = ZoomScreen(new System.Drawing.Rectangle(-1920, -200, 1920, 1080), 1.25);
+            var d = CaptureZoom.ForTest(left, new Point(100, 100), "draw", 2, false);
+            try
+            {
+                moves.Clear();
+                d.PressAt(new Point(100, 100), NoMods, false);
+                d.ReleaseAt(new Point(100, 100));
+                var dot = d.InkForTest.State.Marks.FirstOrDefault();
+                d.HandleKey(Key.Space, NoMods);
+                bool zoomKey = false;
+                Check("화면에 그리기: 단축키로 바로 들어오면 1배 그대로, 125%·음수 좌표 모니터에서도 자리가 맞는다", d.ModeForTest == "draw" && d.ZoomForTest == 1 && Near(d.ViewForTest, 0, 0, 1920, 1080) && dot != null && Math.Abs(dot.Points[0].X - 125) < 1e-6 && Math.Abs(dot.Points[0].Y - 125) < 1e-6 && moves.Count == 1 && moves[0] == new Point(-960, 340) && !zoomKey && d.HintText().Contains("오른쪽 클릭 끝내기"),
+                    (dot == null ? "없음" : dot.Points[0].ToString()) + " · " + (moves.Count > 0 ? moves[0].ToString() : "없음"));
+                d.RightClick();
+                Check("화면에 그리기: 바로 들어왔으면 오른쪽 클릭으로 끝낸다", d.FinishedForTest, null);
+            }
+            catch (Exception ex)
+            {
+                Check("바로 그리기", false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                try { d.Close(); }
+                catch (InvalidOperationException) { }
+                CaptureZoom.MoveCursorHookForTest = null;
+                CaptureZoom.CopyHookForTest = null;
+            }
+        }
+
+        static void ZoomSettingChecks()
+        {
+            var st = AppSettings.Current;
+            var fresh = new AppSettings();
+            Check("설정: 처음 값은 2배 · 부드럽게 움직이기 켬 · 부드러운 그림 켬", fresh.CaptureZoomStart == 2 && fresh.CaptureZoomSmooth && fresh.CaptureZoomSoft, null);
+            var js = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var old = js.Deserialize<AppSettings>("{\"CaptureKeys\":{\"smart\":\"Ctrl+Shift+X\"},\"CaptureAfter\":\"copy\"}");
+            st.CaptureKeys = old.CaptureKeys;
+            bool oldKeys = CaptureKeys.TextOf("smart") == "Ctrl+Shift+X" && CaptureKeys.TextOf("zoom") == "Ctrl+Shift+Z" && CaptureKeys.TextOf("draw") == "Ctrl+Shift+D";
+            Check("설정: 예전 설정 파일(Ctrl+Shift+X 저장)은 그 키 그대로 두고, 새 화면 확대·그리기 키만 처음 값으로 붙는다", old.CaptureZoomStart == 2 && old.CaptureZoomSmooth && old.CaptureAfter == "copy" && oldKeys,
+                CaptureKeys.TextOf("smart") + " · " + CaptureKeys.TextOf("zoom") + " · " + CaptureKeys.TextOf("draw"));
+            st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+X" }, { "area", "Ctrl+Shift+Z" } };
+            bool taken = CaptureKeys.TextOf("area") == "Ctrl+Shift+Z" && CaptureKeys.TextOf("zoom") == "" && CaptureKeys.TextOf("draw") == "Ctrl+Shift+D";
+            string moved;
+            var offMap = CaptureKeys.With("zoom", "", out moved);
+            st.CaptureKeys = offMap;
+            bool stayOff = CaptureKeys.TextOf("zoom") == "" && offMap.ContainsKey("zoom") && CaptureKeys.TextOf("draw") == "Ctrl+Shift+D";
+            Check("설정: 다른 방식에 정해 둔 키가 먼저이고(처음 키는 붙지 않는다), 끈 화면 확대는 꺼진 채로 남는다", taken && stayOff, CaptureKeys.TextOf("area") + " / " + CaptureKeys.TextOf("zoom"));
+            st.CaptureKeys = null;
+            var round = js.Deserialize<AppSettings>(js.Serialize(new AppSettings { CaptureZoomStart = 1.75, CaptureZoomSmooth = false, CaptureZoomSoft = false }));
+            Check("설정: 처음 배율·두 스위치를 저장하고 읽는다", round.CaptureZoomStart == 1.75 && !round.CaptureZoomSmooth && !round.CaptureZoomSoft, round.CaptureZoomStart.ToString());
+
+            SettingsWindow.Demo = true;
+            SettingsWindow.DemoState = "";
+            var w = new SettingsWindow("capture");
+            try
+            {
+                Check("설정 창: 단축키 칸에 화면 확대 Ctrl + Shift + Z · 화면에 그리기 Ctrl + Shift + D", w.CaptureKeyTextForTest("zoom") == "Ctrl + Shift + Z" && w.CaptureKeyTextForTest("draw") == "Ctrl + Shift + D" && w.CaptureKeyTextForTest("smart") == CaptureKeys.Pretty(CaptureKeys.DefaultSmart),
+                    w.CaptureKeyTextForTest("zoom") + " · " + w.CaptureKeyTextForTest("draw"));
+            }
+            finally
+            {
+                SettingsWindow.Demo = false;
+                w.Close();
+            }
+            Check("메뉴·알림 영역: 시작 방식에 화면 확대·화면에 그리기", CaptureUi.LabelOf("zoom") == "화면 확대" && CaptureUi.LabelOf("draw") == "화면에 그리기" && CaptureKeys.Modes.SequenceEqual(CaptureUi.StartIds) && CaptureUi.StartLabels.Length == CaptureUi.StartIds.Length, null);
+        }
+
         static void DrawPictures()
         {
             DrawPicture("draw_pin_tools.png", delegate { return CapturePin.Preview("tools"); });
+            DrawPicture("draw_zoom.png", delegate { return CaptureZoom.Preview("zoom"); });
+            DrawPicture("draw_draw.png", delegate { return CaptureZoom.Preview("draw"); });
+            // 설정의 '화면 캡처' 쪽(단축키 · 화면 확대·그리기 카드), 스크롤 없이 끝까지
+            AppSettings.Current.CaptureKeys = null;
+            string path = P("draw_settings.png");
+            try
+            {
+                if (File.Exists(path)) File.Delete(path);
+                SettingsWindow.Demo = true;
+                SettingsWindow.DemoState = "";
+                var sw = new SettingsWindow("capture");
+                Cli.SnapDetached(sw, sw.DetachForPreview(), path, sw.Width - 16);
+                Check("창 그림 draw_settings.png", new FileInfo(path).Length > 4000, null);
+            }
+            catch (Exception ex)
+            {
+                Check("창 그림 draw_settings.png", false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                SettingsWindow.Demo = false;
+            }
         }
     }
 }

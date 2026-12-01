@@ -626,14 +626,14 @@ namespace Bakkum
             return 0;
         }
 
-        /// /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video|capture-editor|capture-history|capture-overlay 결과.png [ai:연결] [state:chatgpt,openrouter] [h:높이] (settings: [page:shape|slots|key|ai|other] [full]) (dialog: [state:autosub|autosub-base|naturalvoice|naturalvoice-memory]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)
+        /// /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video|capture-editor|capture-history|capture-overlay|capture-pin|capture-zoom 결과.png [ai:연결] [state:chatgpt,openrouter] [h:높이] (settings: [page:shape|slots|key|ai|other] [full]) (dialog: [state:autosub|autosub-base|naturalvoice|naturalvoice-memory]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)
         /// 창을 화면 밖에 잠깐 띄워 그림으로 찍는다. 설정은 저장하지 않고, 네트워크·Claude Code도 부르지 않는다.
         public static int RenderWindow(string[] args)
         {
             Active = true;
             if (args.Length < 3)
             {
-                Print("사용: /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video|capture-editor|capture-history|capture-overlay 결과.png [ai:연결] [state:...] [h:높이] (settings: [page:쪽] [full]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)");
+                Print("사용: /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video|capture-editor|capture-history|capture-overlay|capture-pin|capture-zoom 결과.png [ai:연결] [state:...] [h:높이] (settings: [page:쪽] [full]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)");
                 return 2;
             }
             string what = args[1].ToLowerInvariant();
@@ -771,6 +771,14 @@ namespace Bakkum
                     break;
                 case "capture-overlay":
                     w = CaptureUi.PreviewOverlay(state);
+                    break;
+                case "capture-pin":
+                    // state: plain · hover · hint · tools(도구 막대 + 표시)
+                    w = CapturePin.Preview(string.IsNullOrEmpty(state) ? "tools" : state);
+                    break;
+                case "capture-zoom":
+                    // state: zoom(화면 확대) · draw(화면에 그리기, 표시를 얹은 모습)
+                    w = CaptureZoom.Preview(string.IsNullOrEmpty(state) ? "zoom" : state);
                     break;
                 case "record-area":
                     // state: start(고르기 전) · small(너무 작게 그림) · free · 16:9 · 9:16 · 1:1 · 4:5 · 4:3 · 3:4

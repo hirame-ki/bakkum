@@ -26,9 +26,21 @@ namespace Bakkum
         static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
         /// 단축키를 둘 수 있는 방식(CaptureUi.StartIds와 같은 차례)
-        public static readonly string[] Modes = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "pin", "last", "delay", "history" };
-        /// 처음 깔았을 때: 새 캡처만 Ctrl+Shift+X(PrtSc는 윈도우 캡처 도구에 둔다)
+        public static readonly string[] Modes = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "pin", "zoom", "draw", "last", "delay", "history" };
+        /// 처음 깔았을 때: 새 캡처 Ctrl+Shift+X, 화면 확대 Ctrl+Shift+Z, 화면에 그리기 Ctrl+Shift+D(PrtSc는 윈도우 캡처 도구에 둔다)
         public const string DefaultSmart = "Ctrl+Shift+X";
+        public const string DefaultZoom = "Ctrl+Shift+Z";
+        public const string DefaultDraw = "Ctrl+Shift+D";
+
+        /// 설정 파일에 그 방식이 아예 없을 때 쓰는 키. 화면 확대·그리기는 나중에 생겨서, 예전 설정 파일에는 없다.
+        /// 끈 방식은 빈 글로 남으므로(With) '없음'과 '끔'이 섞이지 않는다.
+        internal static string DefaultOf(string mode, bool noFile)
+        {
+            if (mode == "zoom") return DefaultZoom;
+            if (mode == "draw") return DefaultDraw;
+            if (mode == "smart" && noFile) return DefaultSmart;
+            return null;
+        }
 
         static HwndSource sink;
         static readonly Dictionary<int, string> registered = new Dictionary<int, string>();
@@ -80,19 +92,26 @@ namespace Bakkum
         {
             var map = AppSettings.Current.CaptureKeys;
             var r = new Dictionary<string, string>();
-            if (map == null)
-            {
-                r["smart"] = DefaultSmart;
-                return r;
-            }
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (map != null)
+            {
+                foreach (var m in Modes)
+                {
+                    string v;
+                    if (!map.TryGetValue(m, out v) || string.IsNullOrEmpty(v)) continue;
+                    string norm = Normalize(v);
+                    if (norm == null || !used.Add(norm)) continue;
+                    r[m] = norm;
+                }
+            }
+            // 정해 둔 키가 먼저다: 처음 키는 아직 아무 방식도 쓰지 않을 때만 붙인다
             foreach (var m in Modes)
             {
                 string v;
-                if (!map.TryGetValue(m, out v) || string.IsNullOrEmpty(v)) continue;
-                string norm = Normalize(v);
-                if (norm == null || !used.Add(norm)) continue;
-                r[m] = norm;
+                if (map != null && map.ContainsKey(m)) continue;
+                string d = DefaultOf(m, map == null);
+                if (d == null || r.TryGetValue(m, out v) || !used.Add(d)) continue;
+                r[m] = d;
             }
             return r;
         }
