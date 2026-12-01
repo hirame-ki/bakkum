@@ -230,6 +230,21 @@ namespace Bakkum
                 w.SyncTabs();
                 w.RebuildOptions();
             }
+            if (state == "narrow")
+            {
+                // 가장 좁은 창에서 설정 줄이 가장 긴 글자 도구(고른 글자 표시)
+                w.state.Marks.Add(new CapMark { Kind = CapKind.Rect, X1 = 30, Y1 = 90, X2 = 520, Y2 = 140, Rgb = 0xF03E3E, Size = 6 });
+                var text = new CapMark { Kind = CapKind.Text, X1 = 600, Y1 = 340, Text = "여기를 고쳐요", Rgb = 0xF03E3E, Size = 30, Style = "plain" };
+                w.state.Marks.Add(text);
+                w.changes = 1;
+                w.RefreshShown(null);
+                w.selected = text;
+                w.tool = "text";
+                w.SyncTabs();
+                w.RebuildOptions();
+                w.Width = w.MinWidth;
+                w.Height = Math.Max(w.MinHeight, 640);
+            }
             if (state == "crop")
             {
                 w.selected = null;
@@ -276,6 +291,41 @@ namespace Bakkum
         internal string ToolForTest
         {
             get { return tool; }
+        }
+
+        /// 도구 칸이 몇 줄로 놓였는지(창을 띄운 뒤). 좁은 창에서도 한 줄이어야 한다.
+        internal int ToolRowsForTest()
+        {
+            return toolTabs.Values.Select(t => Math.Round(t.TranslatePoint(new Point(0, 0), this).Y)).Distinct().Count();
+        }
+
+        /// 가장 좁은 도구 칸의 너비와 그 칸의 글이 차지하는 너비(글이 잘리지 않는지 볼 때)
+        internal bool ToolTabsFitForTest()
+        {
+            foreach (var t in toolTabs.Values)
+            {
+                var face = t.Content as FrameworkElement;
+                if (face == null) continue;
+                face.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                if (face.DesiredSize.Width + 8 > t.ActualWidth + 0.5) return false;
+            }
+            return true;
+        }
+
+        /// 도구 설정 줄에서 이름표가 자기 칩과 다른 줄에 놓인 묶음이 있는지(없어야 한다)
+        internal bool OptionLabelsStayForTest()
+        {
+            foreach (var g in optionBar.Children.OfType<StackPanel>())
+            {
+                double y = double.NaN;
+                foreach (FrameworkElement c in g.Children)
+                {
+                    double cy = Math.Round(c.TranslatePoint(new Point(0, c.ActualHeight / 2), optionBar).Y / 20);
+                    if (double.IsNaN(y)) y = cy;
+                    else if (Math.Abs(cy - y) > 0.5) return false;
+                }
+            }
+            return true;
         }
 
         internal CapMark SelectedForTest
@@ -415,7 +465,8 @@ namespace Bakkum
         void Place()
         {
             Rect wa = WorkAreaAtCursor();
-            MinWidth = Math.Min(820, wa.Width);
+            // 도구 열두 칸 + 더 보기가 한 줄에 들어가는 너비(2026-12-01: 820에서는 [자르기]만 둘째 줄로 내려갔다)
+            MinWidth = Math.Min(860, wa.Width);
             MinHeight = Math.Min(560, wa.Height);
             double wantW = imgW / dpi + StageMargin * 2 + 60, wantH = imgH / dpi + StageMargin * 2 + 300;
             Width = Math.Max(MinWidth, Math.Min(wa.Width * 0.94, wantW));
@@ -567,7 +618,8 @@ namespace Bakkum
             more.Click += delegate { ShowMore(more); };
             DockPanel.SetDock(more, Dock.Right);
             row.Children.Add(more);
-            var wrap = new WrapPanel();
+            // 칸을 똑같은 너비로 한 줄에 둔다. 창이 좁으면 칸이 함께 좁아지고(줄이 바뀌지 않는다), 넓으면 68까지만 넓어진다.
+            var wrap = new UniformGrid { Rows = 1, Columns = Tools.Length, MaxWidth = Tools.Length * 68, HorizontalAlignment = HorizontalAlignment.Left };
             foreach (var t in Tools)
             {
                 string id = t[0];
@@ -576,8 +628,7 @@ namespace Bakkum
                     Style = Theme.GetStyle("ToolTab"),
                     Tag = H,
                     GroupName = "captool" + GetHashCode(),
-                    MinWidth = 58,
-                    Margin = new Thickness(0, 0, 3, 0),
+                    Margin = new Thickness(0, 0, 2, 0),
                     ToolTip = t[1] + " (" + t[3] + ")",
                     IsChecked = id == tool
                 };
@@ -2136,7 +2187,7 @@ namespace Bakkum
 
         void AddColors(uint current, Action<uint> pick)
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            var row = OptionGroup("");
             string group = "ink" + GetHashCode();
             bool known = false;
             foreach (uint c in Palette)
@@ -2244,8 +2295,7 @@ namespace Bakkum
         /// 굵기·크기 다섯 단계(점이나 '가'가 점점 커진다)
         void AddLevels(string name, int current, bool letters, Action<int> pick)
         {
-            if (name.Length > 0) AddLabel(name);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            var row = OptionGroup(name);
             string group = "lv" + name + GetHashCode();
             for (int i = 0; i < 5; i++)
             {
@@ -2287,8 +2337,7 @@ namespace Bakkum
 
         void AddChoice(string name, string[] labels, int current, Action<int> pick)
         {
-            if (name.Length > 0) AddLabel(name);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            var row = OptionGroup(name);
             string group = "ch" + name + labels[0] + GetHashCode();
             for (int i = 0; i < labels.Length; i++)
             {
@@ -2315,10 +2364,25 @@ namespace Bakkum
 
         void AddLabel(string name)
         {
+            optionBar.Children.Add(OptionLabel(name));
+        }
+
+        static TextBlock OptionLabel(string name)
+        {
             var t = Theme.Text(name, 13, FontWeights.Bold, Theme.Ink3);
+            t.TextWrapping = TextWrapping.NoWrap;
             t.VerticalAlignment = VerticalAlignment.Center;
             t.Margin = new Thickness(0, 0, 8, 0);
-            optionBar.Children.Add(t);
+            return t;
+        }
+
+        /// 이름표 + 고를 칩들 한 묶음. 줄이 바뀔 때 묶음째로 내려간다
+        /// (2026-12-01: 따로 넣었더니 좁은 창에서 '모양' 이름표만 앞줄 끝에 남았다).
+        static StackPanel OptionGroup(string name)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 12, 2) };
+            if (!string.IsNullOrEmpty(name)) row.Children.Add(OptionLabel(name));
+            return row;
         }
 
         void Hint(string text)

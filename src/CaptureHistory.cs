@@ -1478,6 +1478,12 @@ namespace Bakkum
             get { return countText.Text; }
         }
 
+        /// 머리의 단추들(왼쪽부터). 지금 모드(보통·고르기)에 보이는 것만.
+        internal List<Button> HeadButtonsForTest()
+        {
+            return actions.Children.OfType<Button>().ToList();
+        }
+
         /// Ctrl을 누른 채 칸을 눌렀다
         internal void CtrlClickForTest(string id)
         {

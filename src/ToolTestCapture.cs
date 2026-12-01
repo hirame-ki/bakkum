@@ -12,9 +12,12 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Box = System.Drawing.Rectangle;
 
 namespace Bakkum
@@ -54,6 +57,7 @@ namespace Bakkum
                 CapMenuChecks();
                 CapEditorChecks();
                 CapHistoryWindowChecks();
+                CapShownWindowChecks();
                 CapSettingsChecks();
                 CapRealScreenChecks();
                 CapOverlayOnScreenChecks();
@@ -1427,6 +1431,148 @@ namespace Bakkum
             }
         }
 
+        /// 창을 화면 밖에 띄운다(진짜 배치·눌림을 볼 때)
+        static void CapShowAway(Window w)
+        {
+            w.WindowStartupLocation = WindowStartupLocation.Manual;
+            w.Left = -20000;
+            w.Top = -20000;
+            w.ShowActivated = false;
+            w.ShowInTaskbar = false;
+            w.Show();
+            Pump(delegate { return false; }, 300);
+        }
+
+        static void CapButtonsIn(DependencyObject root, List<Button> found)
+        {
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                var c = VisualTreeHelper.GetChild(root, i);
+                var b = c as Button;
+                if (b != null) found.Add(b);
+                CapButtonsIn(c, found);
+            }
+        }
+
+        /// 단추에 적힌 글(그림 + 글 단추면 그 안의 글)
+        static string CapButtonText(Button b)
+        {
+            var s = b.Content as string;
+            if (s != null) return s;
+            var panel = b.Content as Panel;
+            if (panel != null)
+            {
+                foreach (var t in panel.Children.OfType<TextBlock>()) return t.Text;
+            }
+            return "";
+        }
+
+        /// 창 안에서 그 단추의 한가운데를 눌렀을 때 정말 그 단추가 받는지(다른 것이 덮고 있지 않은지)
+        static bool CapHits(Window w, Button b)
+        {
+            Point c = b.TranslatePoint(new Point(b.ActualWidth / 2, b.ActualHeight / 2), w);
+            var hit = w.InputHitTest(c) as DependencyObject;
+            while (hit != null)
+            {
+                if (hit == b) return true;
+                hit = hit is Visual ? VisualTreeHelper.GetParent(hit) : LogicalTreeHelper.GetParent(hit);
+            }
+            return false;
+        }
+
+        /// 단추를 누르고, 그 바람에 뜨는 확인 창에서 answer라고 적힌 단추를 누른다. 확인 창 제목을 돌려준다(안 떴으면 null).
+        /// 확인 창은 모달이라 누르는 동안 여기로 돌아오지 않는다. 그래서 타이머가 확인 창을 찾아 대신 누른다.
+        static string CapClickThenAnswer(Button b, string answer)
+        {
+            string title = null;
+            int ticks = 0;
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+            timer.Tick += delegate
+            {
+                ticks++;
+                var d = Application.Current.Windows.OfType<Dialog>().FirstOrDefault(x => x.IsVisible);
+                if (d == null)
+                {
+                    if (ticks > 60) timer.Stop();
+                    return;
+                }
+                timer.Stop();
+                title = d.Title;
+                var all = new List<Button>();
+                CapButtonsIn(d, all);
+                var pick = all.FirstOrDefault(x => CapButtonText(x) == answer);
+                if (pick != null) pick.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, pick));
+                else d.Close();
+            };
+            timer.Start();
+            b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, b));
+            timer.Stop();
+            return title;
+        }
+
+        /// 진짜로 띄운 창에서: 캡처 목록의 머리 단추가 눌리고 확인 창이 뜨는지, 결과 창이 가장 좁을 때의 배치
+        static void CapShownWindowChecks()
+        {
+            CaptureStore.WaitIdle(15000);
+            var t0 = new DateTime(2026, 12, 1, 9, 0, 0);
+            CaptureStore.Add(CapShot(200, 120, t0, "가정통신문 초안 - 메모장"));
+            CaptureStore.Add(CapShot(220, 120, t0.AddMinutes(1), "학급 시간표"));
+            var w = CaptureHistoryWindow.LiveForTest();
+            try
+            {
+                CapShowAway(w);
+                var head = w.HeadButtonsForTest();
+                string names = string.Join(",", head.Select(CapButtonText));
+                Check("캡처 목록 머리의 단추 셋이 모두 눌릴 수 있다(덮인 것이 없다)", names == "선택,모두 삭제,모두 저장" && head.All(b => b.IsEnabled && b.ActualWidth > 30 && CapHits(w, b)), names + " · " + string.Join(",", head.Select(b => CapHits(w, b))));
+                var clear = head.First(b => CapButtonText(b) == "모두 삭제");
+                string asked = CapClickThenAnswer(clear, "취소");
+                Check("[모두 삭제]를 누르면 확인 창이 뜨고, 취소하면 그대로다", asked != null && asked.Contains("모두 지울까요") && CaptureStore.Count == 2 && w.ShownCountForTest == 2, asked ?? "확인 창이 안 뜸");
+                head = w.HeadButtonsForTest();
+                var pickButton = head.First(b => CapButtonText(b) == "선택");
+                pickButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, pickButton));
+                Pump(delegate { return false; }, 150);
+                var selectHead = w.HeadButtonsForTest();
+                string selectNames = string.Join(",", selectHead.Select(CapButtonText));
+                var del = selectHead.FirstOrDefault(b => CapButtonText(b) == "지우기");
+                Check("[선택]을 누르면 고르기 단추로 바뀌고, 고른 것이 없으면 [지우기]·[저장]은 쉰다", selectNames == "모두 고르기,지우기,끝내기,저장" && del != null && !del.IsEnabled && !selectHead[3].IsEnabled && CapHits(w, selectHead[0]) && CapHits(w, selectHead[2]), selectNames);
+                string first = CaptureStore.List()[0].Id;
+                w.CtrlClickForTest(first);
+                del = w.HeadButtonsForTest().First(b => CapButtonText(b) == "지우기");
+                string askedOne = CapClickThenAnswer(del, "지우기");
+                Check("고른 한 장을 [지우기] → 확인 → 그 장만 지워지고 고르기가 끝난다", askedOne != null && askedOne.Contains("1장") && CaptureStore.Count == 1 && CaptureStore.List()[0].Id != first && !w.SelectingForTest, askedOne ?? "확인 창이 안 뜸");
+                clear = w.HeadButtonsForTest().First(b => CapButtonText(b) == "모두 삭제");
+                string askedAll = CapClickThenAnswer(clear, "모두 지우기");
+                Check("[모두 삭제] → [모두 지우기]를 누르면 목록이 비고 단추가 쉰다", askedAll != null && CaptureStore.Count == 0 && w.ShownCountForTest == 0 && w.HeadButtonsForTest().All(b => !b.IsEnabled), askedAll ?? "확인 창이 안 뜸");
+            }
+            catch (Exception ex)
+            {
+                Check("캡처 목록 창을 띄워 단추 누르기", false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                w.Close();
+                CaptureStore.WaitIdle(15000);
+            }
+
+            // 결과 창이 가장 좁을 때(도구 설정 줄이 가장 긴 글자 도구)
+            var ed = (CaptureEditor)CaptureEditor.Preview("narrow");
+            try
+            {
+                CapShowAway(ed);
+                Check("결과 창이 가장 좁아도 도구 열두 칸이 한 줄에 들어가고 글이 잘리지 않는다", ed.ToolRowsForTest() == 1 && ed.ToolTabsFitForTest(), "줄 수 " + ed.ToolRowsForTest() + " · 너비 " + ed.ActualWidth);
+                Check("도구 설정 줄이 바뀌어도 이름표는 자기 칩과 같은 줄에 있다", ed.OptionLabelsStayForTest(), null);
+            }
+            catch (Exception ex)
+            {
+                Check("결과 창을 좁게 띄워 배치 보기", false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                ed.Close();
+            }
+        }
+
         // ── 설정의 '화면 캡처' 쪽: 단축키 칸 ──
 
         static void CapSettingsChecks()
@@ -1733,7 +1879,7 @@ namespace Bakkum
             AppSettings.Current.CaptureKeys = null;
             AppSettings.Current.CaptureFolder = "";
             AppSettings.Current.CaptureAfter = "both";
-            foreach (string state in new[] { "marks", "crop", "plain" })
+            foreach (string state in new[] { "marks", "crop", "plain", "narrow" })
             {
                 string s = state;
                 CapPicture("capture_editor_" + s + ".png", delegate { return CaptureEditor.Preview(s); });
