@@ -362,7 +362,7 @@ namespace Bakkum
             SizeChanged += delegate { PlaceBar(); };
             MouseDown += delegate (object s, MouseButtonEventArgs e)
             {
-                if (e.ChangedButton == MouseButton.Middle) Close();
+                if (e.ChangedButton == MouseButton.Middle) AskClose();
             };
             MouseRightButtonUp += delegate (object s, MouseButtonEventArgs e)
             {
@@ -376,8 +376,8 @@ namespace Bakkum
             };
             PreviewKeyDown += delegate (object s, KeyEventArgs e)
             {
-                Key k = e.Key == Key.System ? e.SystemKey : e.Key;
-                if (HandleKey(k, Keyboard.Modifiers)) e.Handled = true;
+                // 한글 입력 상태에서도 R·N·A·P·E가 먹게(ImeProcessed 대신 실제 키)
+                if (HandleKey(CaptureKeys.RealKey(e), Keyboard.Modifiers)) e.Handled = true;
             };
             SourceInitialized += delegate
             {
@@ -529,7 +529,7 @@ namespace Bakkum
                         SetTool("");
                         return true;
                     }
-                    Close();
+                    AskClose();
                     return true;
                 case Key.Delete:
                     // 고른 표시가 있으면 그 표시만 지운다
@@ -538,11 +538,16 @@ namespace Bakkum
                         InkChanged();
                         return true;
                     }
-                    Close();
+                    AskClose();
                     return true;
                 case Key.Z:
                     if (!ctrl) return false;
-                    UndoMarks();
+                    if (shift) RedoMarks();
+                    else UndoMarks();
+                    return true;
+                case Key.Y:
+                    if (!ctrl) return false;
+                    RedoMarks();
                     return true;
                 case Key.C:
                     if (!ctrl) return false;
@@ -808,6 +813,26 @@ namespace Bakkum
             InkChanged();
         }
 
+        void RedoMarks()
+        {
+            if (ink.Redo()) Say("다시 했어요");
+            InkChanged();
+        }
+
+        DateTime closeAskedAt = DateTime.MinValue;
+
+        /// Esc·Delete·휠 단추로 닫기: 그린 표시가 있으면 한 번은 알리기만 하고, 3초 안에 한 번 더 누르면 닫는다
+        internal void AskClose()
+        {
+            if (ink.HasMarks && (DateTime.Now - closeAskedAt).TotalSeconds > 3)
+            {
+                closeAskedAt = DateTime.Now;
+                Say("그린 표시가 있어요 · 한 번 더 누르면 닫아요", 3);
+                return;
+            }
+            Close();
+        }
+
         void ClearMarks()
         {
             if (ink.Clear()) Say("표시를 모두 지웠어요 · Ctrl+Z로 되돌려요", 1.8);
@@ -973,12 +998,8 @@ namespace Bakkum
                     Content = barCard,
                     Owner = this
                 };
-                bar.SourceInitialized += delegate
-                {
-                    // Alt+Tab 목록에 나오지 않고(0x80), 눌러도 다른 창의 포커스를 빼앗지 않는다(0x08000000)
-                    IntPtr h = new WindowInteropHelper(bar).Handle;
-                    SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x00000080 | 0x08000000);
-                };
+                // Alt+Tab 목록에 나오지 않고, 눌러도 다른 창의 포커스를 빼앗지 않고, 새 캡처·녹화에 찍히지 않게(화면 녹화 막대와 같은 방식)
+                bar.SourceInitialized += delegate { ScreenArea.Float(bar, false); };
                 bar.MouseEnter += delegate
                 {
                     barHovered = true;
@@ -1110,6 +1131,11 @@ namespace Bakkum
         internal bool BarShownForTest
         {
             get { return bar != null && bar.IsVisible; }
+        }
+
+        internal IntPtr BarHandleForTest
+        {
+            get { return bar == null ? IntPtr.Zero : new WindowInteropHelper(bar).Handle; }
         }
 
         internal Rect BarRectForTest

@@ -176,6 +176,57 @@ namespace Bakkum
                 many.Release(new Point(50, 50));
             }
             Check("표시 부품: 되돌리기는 100걸음까지 남긴다", many.UndoCount == 100 && many.State.Marks.Count == 130, many.UndoCount + "걸음");
+
+            // 다시(Ctrl+Shift+Z · Ctrl+Y): 되돌린 것을 다시, 새로 그리면 '다시'는 비운다
+            var re = new CapInk(200, 200) { Tool = "rect", Size = 2, Editable = false };
+            for (int i = 0; i < 3; i++)
+            {
+                re.Press(new Point(10 + i * 30, 10), 8);
+                re.DragTo(new Point(30 + i * 30, 40), false);
+                re.Release(new Point(30 + i * 30, 40));
+            }
+            re.Undo();
+            re.Undo();
+            bool back2 = re.State.Marks.Count == 1 && re.RedoCount == 2;
+            bool again1 = re.Redo() && re.State.Marks.Count == 2 && re.RedoCount == 1 && re.UndoCount == 2;
+            re.Press(new Point(150, 150), 8);
+            re.DragTo(new Point(190, 190), false);
+            re.Release(new Point(190, 190));
+            Check("표시 부품: 되돌린 것을 다시 하고, 새로 그리면 '다시'할 것은 비운다", back2 && again1 && re.RedoCount == 0 && !re.Redo() && re.State.Marks.Count == 3, re.State.Marks.Count + "개 · 다시 " + re.RedoCount);
+
+            // 번호를 찍으며 끌다가 그만두면 다음 번호가 건너뛰지 않는다
+            var st2 = new CapInk(200, 200) { Tool = "step", Size = 20 };
+            st2.Press(new Point(20, 20), 8);
+            st2.Release(new Point(20, 20));
+            st2.Press(new Point(100, 100), 8);
+            st2.DragTo(new Point(120, 120), false);
+            st2.Cancel();
+            st2.Press(new Point(150, 50), 8);
+            st2.Release(new Point(150, 50));
+            var nums = st2.State.Marks.Select(x => x.Number).ToList();
+            Check("표시 부품: 번호를 찍다 그만두면 그 번호도 없던 일(1 다음은 2)", nums.Count == 2 && nums[0] == 1 && nums[1] == 2, string.Join(",", nums));
+
+            // 다 그린 표시는 한 번 그린 그림을 다시 쓴다(마우스가 움직일 때마다 다시 셈하지 않게). 옮기면 그것만 새로.
+            var paint = new CapInk(300, 300) { Tool = "pen", Size = 6, Editable = true };
+            for (int i = 0; i < 3; i++)
+            {
+                paint.Press(new Point(20, 20 + i * 60), 8);
+                for (int x = 30; x < 280; x += 10) paint.DragTo(new Point(x, 20 + i * 60 + (x % 20)), false);
+                paint.Release(new Point(280, 20 + i * 60));
+            }
+            Action draw = delegate
+            {
+                var dv = new DrawingVisual();
+                using (var dc = dv.RenderOpen()) paint.Paint(dc, 1, null);
+            };
+            draw();
+            int first = paint.BuildsForTest;
+            draw();
+            draw();
+            int same = paint.BuildsForTest;
+            paint.State.Marks[1].Offset(5, 5);
+            draw();
+            Check("표시 부품: 다 그린 표시는 한 번만 그려 두고 다시 쓰며, 옮긴 표시만 새로 그린다", first == 3 && same == 3 && paint.BuildsForTest == 4, first + " → " + same + " → " + paint.BuildsForTest);
         }
 
         /// 막대 자리: 그림 위 → 아래 → 안쪽, 가로는 화면 안으로. 모니터 여럿(왼쪽 모니터는 음수 좌표).
@@ -340,12 +391,26 @@ namespace Bakkum
                 PumpUi(80);
                 bool toolOff = esc1 && ink.Tool == "" && CapturePin.Count == 1 && ink.Selected == null && !p.BarShownForTest;
                 Check("고정 그림: 모두 지우기도 되돌리고, Esc 한 번은 도구만 끈다(막대도 숨는다)", empty && back && toolOff, ink.Tool + " · " + CapturePin.Count + "개");
+                // 되돌린 것을 다시: Ctrl+Shift+Z · Ctrl+Y
+                p.HandleKey(Key.Z, Ctrl);
+                bool un = ink.State.Marks.Count == 5;
+                p.HandleKey(Key.Z, Ctrl | Shift);
+                bool re1 = ink.State.Marks.Count == 4 && p.TagForTest == "다시 했어요";
+                p.HandleKey(Key.Z, Ctrl);
+                p.HandleKey(Key.Y, Ctrl);
+                Check("고정 그림: Ctrl+Shift+Z·Ctrl+Y로 되돌린 것을 다시 한다", un && re1 && ink.State.Marks.Count == 4, ink.State.Marks.Count + "개");
                 // 도구를 끄면 누르기가 다시 창 옮기기: 표시 위를 눌러도 표시는 그대로
                 p.PressAt(new Point(130, 70));
                 bool stayed = !ink.Busy && Near(ink.State.Marks[0].Area, 120, 70, 250, 140);
+                // 표시가 있으면 Esc·Delete·휠 단추 한 번은 알리기만(그린 것이 말없이 사라지지 않게)
                 bool esc2 = p.HandleKey(Key.Escape, NoMods);
                 PumpUi(80);
-                Check("고정 그림: 도구가 꺼져 있으면 Esc로 닫는다", stayed && esc2 && CapturePin.Count == 0, CapturePin.Count + "개");
+                string tagSeen = p.TagForTest;
+                int nAfter = CapturePin.Count;
+                bool warned = esc2 && CapturePin.Count == 1 && tagSeen.StartsWith("그린 표시가 있어요", StringComparison.Ordinal) && tagSeen.EndsWith("한 번 더 누르면 닫아요", StringComparison.Ordinal);
+                p.HandleKey(Key.Escape, NoMods);
+                PumpUi(80);
+                Check("고정 그림: 표시가 있으면 Esc 한 번은 '한 번 더 누르면 닫아요'만, 두 번째에 닫는다", stayed && warned && CapturePin.Count == 0, CapturePin.Count + "개 · " + stayed + " " + esc2 + " " + warned + " " + nAfter);
             }
             catch (Exception ex)
             {
@@ -381,6 +446,24 @@ namespace Bakkum
                 };
                 q.HandleKey(Key.C, Ctrl);
                 Check("고정 그림: 표시가 없으면 찍은 그림 그대로 복사한다", plainCopy != null && q.OutputForTest() == plainCopy && q.ForEditor().Marks == null, null);
+
+                // 진짜 키 누름 길(한글 입력 상태도 CaptureKeys.RealKey로 실제 키를 읽는다): N → 번호 도구
+                var src = PresentationSource.FromVisual(q);
+                var down = new KeyEventArgs(Keyboard.PrimaryDevice, src, 0, Key.N) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                q.RaiseEvent(down);
+                bool keyed = down.Handled && q.InkForTest.Tool == "";
+                Check("고정 그림: 창에 들어온 키 누름이 도구 키로 간다(N을 다시 누르면 번호 도구가 꺼진다)", keyed, q.InkForTest.Tool);
+                // 도구 막대는 새 캡처·녹화에 찍히지 않고, 고르기 화면도 창으로 잡지 않는다
+                q.HandleKey(Key.R, NoMods);
+                PumpUi(80);
+                IntPtr bh = q.BarHandleForTest;
+                bool hidden = bh != IntPtr.Zero && CaptureDesk.HiddenFromCapture(bh);
+                Check("고정 그림: 도구 막대는 캡처에서 빠진다(WDA_EXCLUDEFROMCAPTURE, 윈도우 10 2004 이상)", hidden, Environment.OSVersion.Version.ToString());
+                // 표시가 없으면 Esc·Delete·휠 단추는 예전처럼 바로 닫는다
+                q.HandleKey(Key.Escape, NoMods);
+                q.AskClose();
+                PumpUi(80);
+                Check("고정 그림: 표시가 없으면 휠 단추·Esc는 바로 닫는다", CapturePin.Count == 0, CapturePin.Count + "개");
             }
             catch (Exception ex)
             {
