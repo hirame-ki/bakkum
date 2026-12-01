@@ -13,6 +13,13 @@ using System.Windows.Interop;
 
 namespace Bakkum
 {
+    /// 전역 단축키와 같은 조합을 자기 키로 쓰는 바꿈 창. 그 창이 앞에 있을 때 단축키가 오면 TakeKey로 먼저 묻는다.
+    /// 그 조합으로 할 일을 했으면 true(그러면 캡처·확대는 켜지 않는다).
+    interface IHotkeyTaker
+    {
+        bool TakeKey(Key key, ModifierKeys mods);
+    }
+
     static class CaptureKeys
     {
         const int WM_HOTKEY = 0x0312;
@@ -26,9 +33,37 @@ namespace Bakkum
         static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
         /// 단축키를 둘 수 있는 방식(CaptureUi.StartIds와 같은 차례)
-        public static readonly string[] Modes = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "pin", "last", "delay", "history" };
-        /// 처음 깔았을 때: 새 캡처만 Ctrl+Shift+X(PrtSc는 윈도우 캡처 도구에 둔다)
-        public const string DefaultSmart = "Ctrl+Shift+X";
+        public static readonly string[] Modes = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "pin", "zoom", "draw", "last", "delay", "history" };
+        /// 처음 깔았을 때: 새 캡처 Ctrl+Alt+S, 화면 확대 Ctrl+Alt+Z, 화면에 그리기 Ctrl+Alt+D(PrtSc는 윈도우 캡처 도구에 둔다)
+        public const string DefaultSmart = "Ctrl+Alt+S";
+        public const string DefaultZoom = "Ctrl+Alt+Z";
+        public const string DefaultDraw = "Ctrl+Alt+D";
+
+        /// 설정의 단축키 표에 그 방식이 아예 없을 때 쓰는 키. 화면 확대·그리기는 나중에 생겨서, 예전 설정 파일에는 없다.
+        /// 끈 방식은 빈 글로 남으므로(With) '없음'과 '끔'이 섞이지 않는다.
+        /// noTable: 단축키 표 자체가 없다(null). 그때만 새 캡처에도 처음 키를 붙인다(표가 있는데 새 캡처가 없으면 예전처럼 끈 것으로 본다).
+        internal static string DefaultOf(string mode, bool noTable)
+        {
+            if (mode == "zoom") return DefaultZoom;
+            if (mode == "draw") return DefaultDraw;
+            if (mode == "smart" && noTable) return DefaultSmart;
+            return null;
+        }
+
+        /// 사용자가 설정에 직접 둔 키인지(처음 키가 저절로 붙은 것이 아닌지)
+        internal static bool Chosen(string mode)
+        {
+            var map = AppSettings.Current.CaptureKeys;
+            string v;
+            return map != null && map.TryGetValue(mode ?? "", out v) && !string.IsNullOrEmpty(v);
+        }
+
+        /// 등록하지 못한 키 중 알림으로 알릴 것: 설정에 있는 키만. 저절로 붙은 처음 키(화면 확대·그리기)가 다른 프로그램에
+        /// 선점됐으면 켤 때마다 알리지 않고, 설정 화면의 그 줄 아래 경고로만 보여 준다.
+        internal static List<KeyValuePair<string, string>> ToTell(IEnumerable<KeyValuePair<string, string>> failedNow)
+        {
+            return failedNow.Where(kv => Chosen(kv.Key)).ToList();
+        }
 
         static HwndSource sink;
         static readonly Dictionary<int, string> registered = new Dictionary<int, string>();
@@ -80,19 +115,26 @@ namespace Bakkum
         {
             var map = AppSettings.Current.CaptureKeys;
             var r = new Dictionary<string, string>();
-            if (map == null)
-            {
-                r["smart"] = DefaultSmart;
-                return r;
-            }
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (map != null)
+            {
+                foreach (var m in Modes)
+                {
+                    string v;
+                    if (!map.TryGetValue(m, out v) || string.IsNullOrEmpty(v)) continue;
+                    string norm = Normalize(v);
+                    if (norm == null || !used.Add(norm)) continue;
+                    r[m] = norm;
+                }
+            }
+            // 정해 둔 키가 먼저다: 처음 키는 아직 아무 방식도 쓰지 않을 때만 붙인다
             foreach (var m in Modes)
             {
                 string v;
-                if (!map.TryGetValue(m, out v) || string.IsNullOrEmpty(v)) continue;
-                string norm = Normalize(v);
-                if (norm == null || !used.Add(norm)) continue;
-                r[m] = norm;
+                if (map != null && map.ContainsKey(m)) continue;
+                string d = DefaultOf(m, map == null);
+                if (d == null || r.TryGetValue(m, out v) || !used.Add(d)) continue;
+                r[m] = d;
             }
             return r;
         }
@@ -199,7 +241,7 @@ namespace Bakkum
         /// 등록하지 못한 키를 한 번씩 알린다
         static void Tell()
         {
-            var fresh = failed.Where(kv => told.Add(kv.Key + "=" + kv.Value)).ToList();
+            var fresh = ToTell(failed).Where(kv => told.Add(kv.Key + "=" + kv.Value)).ToList();
             if (fresh.Count == 0) return;
             string keys = string.Join(", ", fresh.Select(kv => kv.Value).ToArray());
             Toast.ShowOffer("캡처 단축키를 쓸 수 없어요", keys + "를 다른 프로그램이 쓰고 있어요. 설정에서 다른 키로 바꿔 주세요.", "설정 열기", delegate { App.OpenSettings("capture"); });
@@ -269,15 +311,41 @@ namespace Bakkum
             if (paused > 0) return IntPtr.Zero;
             try
             {
-                var hook = StartHookForTest;
-                if (hook != null) hook(mode);
-                else CaptureUi.Start(mode);
+                Fire(mode);
             }
             catch (Exception ex)
             {
                 Log.Write("캡처 단축키 실행 실패: " + ex.GetType().Name);
             }
             return IntPtr.Zero;
+        }
+
+        /// 시험용: 앞에 있는 창 대신
+        internal static Func<Window> ActiveForTest;
+
+        static Window ActiveWindow()
+        {
+            var f = ActiveForTest;
+            if (f != null) return f();
+            if (Application.Current == null) return null;
+            foreach (Window w in Application.Current.Windows)
+            {
+                if (w.IsActive) return w;
+            }
+            return null;
+        }
+
+        /// 단축키가 눌렸다. 앞에 있는 바꿈 창이 그 조합을 자기 키로 쓰면(결과 창의 Ctrl+Shift+S 바로 저장·Ctrl+Shift+Z 다시 등)
+        /// 그 창의 일을 하고 캡처는 켜지 않는다. 설정에서 키를 바꿔도 같은 원칙으로 돈다(창이 '이 조합은 내가 쓴다'고 답한다).
+        internal static void Fire(string mode)
+        {
+            var taker = ActiveWindow() as IHotkeyTaker;
+            ModifierKeys m;
+            Key k;
+            if (taker != null && TryParseKey(TextOf(mode), out m, out k) && taker.TakeKey(k, m)) return;
+            var hook = StartHookForTest;
+            if (hook != null) hook(mode);
+            else CaptureUi.Start(mode);
         }
 
         // ── 키 글 ──

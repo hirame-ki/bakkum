@@ -56,7 +56,7 @@ namespace Bakkum
         public string RecordCam { get; set; }
         /// 지난번에 고른 화면 녹화 영역 비율: free · 16:9 · 9:16 · 1:1 · 4:5 · 4:3 · 3:4
         public string RecordRatio { get; set; }
-        /// 화면 캡처 단축키: 방식 이름(smart · area · window · unit · full · fixed · last · history) → "Ctrl+Shift+X" 같은 글. 빈 글이면 끔.
+        /// 화면 캡처 단축키: 방식 이름(smart · area · window · unit · full · fixed · scroll · pin · zoom · draw · last · delay · history) → "Ctrl+Shift+X" 같은 글. 빈 글이면 끔.
         public System.Collections.Generic.Dictionary<string, string> CaptureKeys { get; set; }
         /// 캡처한 뒤: both(복사 + 결과 창) · copy(복사만) · editor(결과 창만)
         public string CaptureAfter { get; set; }
@@ -88,6 +88,10 @@ namespace Bakkum
         /// 결과 창에서 지난번에 쓴 색(0xRRGGBB)과 굵기 단계(1~5)
         public uint CaptureInk { get; set; }
         public int CaptureStroke { get; set; }
+        /// 화면 확대: 처음 배율(1.25 · 1.5 · 1.75 · 2 · 3 · 4), 확대·축소를 부드럽게 움직이기, 확대한 그림을 부드럽게(끄면 픽셀이 또렷한 네모로)
+        public double CaptureZoomStart { get; set; }
+        public bool CaptureZoomSmooth { get; set; }
+        public bool CaptureZoomSoft { get; set; }
         /// 화면 스타일(Look.Styles의 Id). 바꾸면 다시 켤 때 보인다.
         public string UiStyle { get; set; }
         /// 색감(Look.Moods의 Id). 빈 값이면 기본 색감
@@ -114,7 +118,7 @@ namespace Bakkum
             RecordSound = "none";
             RecordCam = "none";
             RecordRatio = "free";
-            CaptureKeys = new System.Collections.Generic.Dictionary<string, string> { { "smart", "Ctrl+Shift+X" } };
+            CaptureKeys = new System.Collections.Generic.Dictionary<string, string> { { "smart", Bakkum.CaptureKeys.DefaultSmart } };
             CaptureAfter = "both";
             CaptureQuick = false;
             CaptureCursor = false;
@@ -131,6 +135,9 @@ namespace Bakkum
             CaptureScrollAuto = true;
             CaptureInk = 0xF03E3E;
             CaptureStroke = 3;
+            CaptureZoomStart = 2;
+            CaptureZoomSmooth = true;
+            CaptureZoomSoft = true;
             UiStyle = "paper";
             UiMood = "";
             UsageOff = false;

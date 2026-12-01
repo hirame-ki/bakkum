@@ -27,6 +27,8 @@ namespace Bakkum
             "정해 둔 크기의 상자를 옮겨서 찍어요.",
             "긴 문서·웹 쪽을 아래로 내려 가며 한 장으로 찍어요.",
             "찍은 그림을 화면 맨 위에 띄워 둬요. 끌어서 옮기며 다른 창과 같이 봐요.",
+            "마우스가 있는 화면을 크게 보여 줘요. 휠로 크게·작게, 누르면 그 위에 그려요.",
+            "지금 화면 위에 펜·네모·화살표로 그려요. Esc를 누르면 원래대로 돌아가요.",
             "지난번에 찍은 곳을 바로 다시 찍어요.",
             "몇 초 기다린 뒤 찍어요(펼친 메뉴를 찍을 때).",
             "최근 캡처 목록을 열어요."
@@ -61,6 +63,7 @@ namespace Bakkum
             return new[]
             {
                 TitledCard("단축키", CaptureKeySection()),
+                TitledCard("화면 확대·그리기", CaptureZoomSection()),
                 TitledCard("찍은 뒤", CaptureAfterSection()),
                 TitledCard("영역을 고를 때", CapturePickSection()),
                 TitledCard("캡처 목록", CaptureHistorySection())
@@ -342,6 +345,46 @@ namespace Bakkum
         internal void ClearCaptureKeyForTest(string mode)
         {
             SetCaptureKey(mode, "", Key.None);
+        }
+
+        // ── 화면 확대·그리기 ──
+
+        UIElement CaptureZoomSection()
+        {
+            var stack = new StackPanel();
+            var startRow = new DockPanel();
+            var chips = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            double now = ZoomMath.StartOf(s.CaptureZoomStart);
+            foreach (double z in ZoomMath.Starts)
+            {
+                double v = z;
+                var rb = new RadioButton { Style = Theme.GetStyle("Chip"), GroupName = "captureZoomStart", Content = z.ToString("0.##", CultureInfo.InvariantCulture) + "배", Tag = Theme.Indigo, MinHeight = 40, MinWidth = 58, Margin = new Thickness(6, 0, 0, 0) };
+                rb.IsChecked = Math.Abs(now - z) < 0.001;
+                rb.Checked += delegate
+                {
+                    s.CaptureZoomStart = v;
+                    Save();
+                };
+                chips.Children.Add(rb);
+            }
+            DockPanel.SetDock(chips, Dock.Right);
+            startRow.Children.Add(chips);
+            var startWords = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            startWords.Children.Add(Theme.Text("처음 배율", 14.5, FontWeights.Bold, Theme.Ink));
+            startWords.Children.Add(Theme.MetaLabel("확대한 뒤에도 휠로 바꿔요."));
+            startRow.Children.Add(startWords);
+            stack.Children.Add(startRow);
+            stack.Children.Add(Spaced(Theme.Switch("확대·축소를 부드럽게 움직이기", "끄면 배율이 바로 바뀌어요.", s.CaptureZoomSmooth, delegate (bool on)
+            {
+                s.CaptureZoomSmooth = on;
+                Save();
+            }), 16));
+            stack.Children.Add(Spaced(Theme.Switch("확대한 그림을 부드럽게", "끄면 픽셀이 또렷한 네모로 보여요.", s.CaptureZoomSoft, delegate (bool on)
+            {
+                s.CaptureZoomSoft = on;
+                Save();
+            }), 14));
+            return stack;
         }
 
         // ── 찍은 뒤 ──

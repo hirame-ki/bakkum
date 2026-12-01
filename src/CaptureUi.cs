@@ -21,9 +21,9 @@ namespace Bakkum
 {
     public static class CaptureUi
     {
-        /// 시작 방식: 새 캡처 · 직접 지정 · 창 · 단위 영역 · 전체 화면 · 크기 지정 · 스크롤 캡처 · 찍어서 고정 · 지난 영역 · 시간 두고 · 캡처 목록
-        public static readonly string[] StartIds = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "pin", "last", "delay", "history" };
-        public static readonly string[] StartLabels = { "새 캡처", "직접 지정", "창", "단위 영역", "전체 화면", "크기 지정", "스크롤 캡처", "찍어서 고정", "지난 영역 다시", "시간 두고 캡처", "캡처 목록" };
+        /// 시작 방식: 새 캡처 · 직접 지정 · 창 · 단위 영역 · 전체 화면 · 크기 지정 · 스크롤 캡처 · 찍어서 고정 · 화면 확대 · 화면에 그리기 · 지난 영역 · 시간 두고 · 캡처 목록
+        public static readonly string[] StartIds = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "pin", "zoom", "draw", "last", "delay", "history" };
+        public static readonly string[] StartLabels = { "새 캡처", "직접 지정", "창", "단위 영역", "전체 화면", "크기 지정", "스크롤 캡처", "찍어서 고정", "화면 확대", "화면에 그리기", "지난 영역 다시", "시간 두고 캡처", "캡처 목록" };
 
         static CaptureSession session;
         static CaptureCountdown countdown;
@@ -64,6 +64,33 @@ namespace Bakkum
             if (mode == "history")
             {
                 CaptureHistoryWindow.Open();
+                return;
+            }
+            // 화면 확대·그리기 중에는 단축키가 그 창으로 간다(같은 키 = 끝내기, 확대 중 그리기 키 = 그리기로)
+            if (CaptureZoom.Active && CaptureZoom.TakeHotkey(mode)) return;
+            if (mode == "zoom" || mode == "draw")
+            {
+                // 캡처할 곳을 고르는 중·녹화를 준비하는 중에는 덮지 않는다
+                if (ZoomBlocked())
+                {
+                    if (from != null) from.Reveal();
+                    return;
+                }
+                if (wait <= 0)
+                {
+                    CaptureZoom.Start(mode);
+                    return;
+                }
+                // 메뉴·알림 영역에서: 메뉴가 화면에서 사라진 뒤에 얼린다
+                var later = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(wait) };
+                later.Tick += delegate
+                {
+                    later.Stop();
+                    // 기다리는 동안 캡처·녹화 준비가 시작됐거나 확대가 이미 떠 있으면 하지 않는다
+                    if (ZoomBlocked() || CaptureZoom.Active) return;
+                    CaptureZoom.Start(mode);
+                };
+                later.Start();
                 return;
             }
             if (RecordUi.Active && !RecordUi.Recording)
@@ -122,6 +149,12 @@ namespace Bakkum
                 Begin(mode, from);
             };
             t.Start();
+        }
+
+        /// 화면 확대·그리기를 지금 열면 안 되는지(캡처할 곳을 고르는 중 · 녹화를 준비하는 중)
+        internal static bool ZoomBlocked()
+        {
+            return busy || (RecordUi.Active && !RecordUi.Recording);
         }
 
         static void Begin(string mode, CaptureEditor from)
@@ -579,6 +612,7 @@ namespace Bakkum
             if (session != null) session.Cancel();
             CaptureScrollUi.Cancel();
             CapturePin.CloseAll();
+            CaptureZoom.StopForQuit();
         }
 
         // ── 그림 확인 ──

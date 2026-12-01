@@ -334,6 +334,8 @@ namespace Bakkum
             string captureAfter, captureFolder, captureFormat;
             bool captureQuick, captureCursor, captureMagnifier, captureAutoSave, captureHistory, captureAllScreens;
             int captureFixedW, captureFixedH, captureDelay;
+            double zoomStart;
+            bool zoomSmooth, zoomSoft;
             List<string> slotOrder, hiddenSlots;
 
             public static Choices Of(AppSettings s)
@@ -366,7 +368,10 @@ namespace Bakkum
                     captureAllScreens = s.CaptureAllScreens,
                     captureFixedW = s.CaptureFixedW,
                     captureFixedH = s.CaptureFixedH,
-                    captureDelay = s.CaptureDelay
+                    captureDelay = s.CaptureDelay,
+                    zoomStart = s.CaptureZoomStart,
+                    zoomSmooth = s.CaptureZoomSmooth,
+                    zoomSoft = s.CaptureZoomSoft
                 };
             }
 
@@ -381,6 +386,7 @@ namespace Bakkum
                     && captureQuick == o.captureQuick && captureCursor == o.captureCursor && captureMagnifier == o.captureMagnifier
                     && captureAutoSave == o.captureAutoSave && captureHistory == o.captureHistory && captureAllScreens == o.captureAllScreens
                     && captureFixedW == o.captureFixedW && captureFixedH == o.captureFixedH && captureDelay == o.captureDelay
+                    && zoomStart == o.zoomStart && zoomSmooth == o.zoomSmooth && zoomSoft == o.zoomSoft
                     && System.Linq.Enumerable.SequenceEqual(slotOrder, o.slotOrder)
                     && System.Linq.Enumerable.SequenceEqual(System.Linq.Enumerable.OrderBy(hiddenSlots, x => x), System.Linq.Enumerable.OrderBy(o.hiddenSlots, x => x));
             }
@@ -414,6 +420,9 @@ namespace Bakkum
                 s.CaptureFixedW = captureFixedW;
                 s.CaptureFixedH = captureFixedH;
                 s.CaptureDelay = captureDelay;
+                s.CaptureZoomStart = zoomStart;
+                s.CaptureZoomSmooth = zoomSmooth;
+                s.CaptureZoomSoft = zoomSoft;
             }
         }
 
