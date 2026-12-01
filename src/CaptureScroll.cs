@@ -8,6 +8,7 @@
 //  · ScrollRun    저절로 내리며 찍기·손으로 내리며 찍기의 차례(언제 휠을 보내고 언제 끝내는지)
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Bakkum
 {
@@ -542,6 +543,8 @@ namespace Bakkum
         readonly List<Key> queue = new List<Key>();
         Key done, topKey, bottomKey;
         readonly List<int[]> rows = new List<int[]>();
+        /// 판의 줄마다: 그 줄을 마지막으로 내용으로 옮긴 장에서 그 줄이 화면 맨 위에서 떨어진 거리(-1 = 아직 없음)
+        readonly List<int> rowEdge = new List<int>();
         int rowsTop, minPos, maxPos, keyCount, lastKeyPos;
         readonly long[] colChanged, colBad;
         bool finished;
@@ -684,10 +687,15 @@ namespace Bakkum
             if (i < 0)
             {
                 rows.InsertRange(0, new int[-i][]);
+                rowEdge.InsertRange(0, Enumerable.Repeat(-1, -i));
                 rowsTop = content;
                 i = 0;
             }
-            while (i >= rows.Count) rows.Add(null);
+            while (i >= rows.Count)
+            {
+                rows.Add(null);
+                rowEdge.Add(-1);
+            }
             var row = rows[i];
             if (row == null)
             {
@@ -794,9 +802,18 @@ namespace Bakkum
                     seeds.Push(i + W);
                 }
             }
+            // 내용 줄 하나를 여러 장이 보았으면 뒤 장의 것을 쓰되, 뒤 장에서 그 줄이 화면 맨 위 5분의 1 안에 있었으면
+            // 앞 장이 더 아래에서 본 것을 남긴다. 맨 위에는 붙어 있는 머리말·그 그림자·반투명 막대가 겹쳐 있을 수 있다:
+            // 머리말 바탕이 쪽 바탕과 같은 색이면 머리말 글자가 '붙어 있는 것'으로 가려지지 않아, 늘 뒤 장이 덮어쓰던 때에는
+            // 이음매마다 머리말 조각·그림자 띠가 끼었다(브라우저 쪽, 배율 100%에서도).
+            // 한계: 머리말이 찍는 곳 높이의 5분의 1보다 높으면 그 아래쪽은 여전히 낄 수 있다. 그러면 붙어 있는 줄 높이를 재어 쓴다.
+            int zone = H / 5;
             for (int y = 0; y < H; y++)
             {
                 int[] row = RowAt(k.Pos + y);
+                int ri = k.Pos + y - rowsTop;
+                bool nearer = y >= zone || y >= rowEdge[ri];
+                if (nearer) rowEdge[ri] = y;
                 int at = y * W;
                 for (int x = 0; x < W; x++)
                 {
@@ -806,7 +823,10 @@ namespace Bakkum
                         lab = 0;
                         mask[at + x] = 0;
                     }
-                    if (lab == 0) row[x] = px[at + x];
+                    if (lab == 0)
+                    {
+                        if (nearer || (row[x] & Opaque) != Opaque) row[x] = px[at + x];
+                    }
                     else if (row[x] == 0) row[x] = (px[at + x] & ColorBits) | Provisional;
                 }
             }
@@ -942,6 +962,7 @@ namespace Bakkum
             var img = new Bgra(W, total);
             for (int i = 0; i < total; i++) Buffer.BlockCopy(rows[i], 0, img.P, i * W * 4, W * 4);
             rows.Clear();
+            rowEdge.Clear();
             return img;
         }
     }
@@ -989,6 +1010,9 @@ namespace Bakkum
         int notches = 1, sent, maxSent, noMove, stepPerNotch, movedDy, band, blankSteps, cap = MaxNotch;
         /// 손으로 내릴 때의 지난 걸음
         int handDy;
+        /// 휠을 보냈는데 화면이 그대로였던 걸음들이 내렸을지 모르는 줄 수. 한 가지 색으로 된 곳(빈 곳·색 상자)이 찍는 곳보다 높으면
+        /// 내려가도 화면이 같아 보인다. 이것을 잊으면 다음 장이 한 걸음만 내려간 것으로 맞아 보여(겹치는 곳이 다 같은 색이라) 그만큼 줄이 빠졌다.
+        int carry;
         /// 휠을 n칸 보냈을 때 내려간 줄 수(본 적이 없으면 0). 칸 수에 꼭 비례하지 않는 프로그램이 있어서 따로 기억한다.
         readonly int[] stepFor = new int[MaxNotch + 1];
 
@@ -1064,6 +1088,7 @@ namespace Bakkum
                 wheelAt = now;
                 movedSinceWheel = false;
                 movedDy = 0;
+                carry = 0;
                 return;
             }
             if (settled) lastSettled = now;
@@ -1115,6 +1140,7 @@ namespace Bakkum
                     else
                     {
                         noMove++;
+                        carry += StepOf(sent);
                         if (noMove >= 2)
                         {
                             if (MovedEver) Finish("end");
@@ -1161,18 +1187,21 @@ namespace Bakkum
         int Predict()
         {
             if (!pending || recovering || stepPerNotch <= 0) return 0;
-            int left = StepOf(sent) - movedDy;
+            int left = StepOf(sent) + carry - movedDy;
             return left > 0 ? left : 0;
         }
 
         void Send(long now)
         {
-            if (sent > 0 && movedDy > 0)
+            // 앞서 화면이 그대로였던 걸음만큼은 이번 휠이 내린 것이 아니다
+            int own = movedDy - carry;
+            if (movedDy > 0) carry = 0;
+            if (sent > 0 && own > 0)
             {
                 // 한 칸에 내려가는 줄 수는 지금까지 본 것 가운데 큰 쪽을 믿는다(끝에 닿아 덜 내려간 걸음에 속지 않게).
                 // 한 걸음이 바뀌는 곳 높이의 45%쯤 되게 칸 수를 고른다(겹치는 곳이 넉넉해야 이어 붙는다).
-                stepPerNotch = Math.Max(stepPerNotch, Math.Max(1, movedDy / sent));
-                if (sent <= MaxNotch) stepFor[sent] = Math.Max(stepFor[sent], movedDy);
+                stepPerNotch = Math.Max(stepPerNotch, Math.Max(1, own / sent));
+                if (sent <= MaxNotch) stepFor[sent] = Math.Max(stepFor[sent], own);
                 int target = Math.Max(ScrollMatch.MinBand, band) * 45 / 100;
                 notches = 1;
                 for (int i = 2; i <= cap; i++)
