@@ -13,7 +13,10 @@
 #   web (HTML slides as they look: invented slide decks shot with this PC's Edge or Chrome, no internet; a folder
 #   named web_extra in -Dir, if present, is also converted so real decks can be checked by eye),
 #   capture (screen capture: selection math on a made-up desktop, shortcut keys, marks, the recent list and the
-#   result window; it saves pictures of its windows as capture_*.png in -Dir. The real screen is only measured, never saved).
+#   result window; scrolling capture stitched from a made-up long page and from a small test window shown on the real
+#   screen for a few seconds; it saves pictures of its windows as capture_*.png in -Dir. The real screen is only measured, never saved).
+#   capturewheel (scrolling capture driven by real mouse-wheel input on a small test window: it takes the mouse pointer for
+#   about four seconds, so run it only when nobody is using the PC. Not in the default set).
 # - net is the AI connection test (/selftest-net): OpenRouter and ChatGPT sign-in, refresh and sign-out,
 #   and Claude Code, against fake servers on this PC (tools\mock_ai.py, tools\mock_claude.py).
 #   Nothing goes to the internet. Needs Python 3 with the cryptography package (pip install cryptography).

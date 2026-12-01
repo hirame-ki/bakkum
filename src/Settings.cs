@@ -83,6 +83,8 @@ namespace Bakkum
         public string CaptureLast { get; set; }
         /// 전체 화면 캡처에 모든 모니터를 한 장으로
         public bool CaptureAllScreens { get; set; }
+        /// 스크롤 캡처: 저절로 내리며 찍을지(끄면 내가 내리는 대로 따라 찍는다). 찍는 중에 막대에서 바꾼 것을 기억한다.
+        public bool CaptureScrollAuto { get; set; }
         /// 결과 창에서 지난번에 쓴 색(0xRRGGBB)과 굵기 단계(1~5)
         public uint CaptureInk { get; set; }
         public int CaptureStroke { get; set; }
@@ -126,6 +128,7 @@ namespace Bakkum
             CaptureDelay = 3;
             CaptureLast = "";
             CaptureAllScreens = false;
+            CaptureScrollAuto = true;
             CaptureInk = 0xF03E3E;
             CaptureStroke = 3;
             UiStyle = "paper";

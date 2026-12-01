@@ -38,14 +38,14 @@ namespace Bakkum
             this.mode = Known(mode);
         }
 
-        public static readonly string[] Modes = { "smart", "area", "window", "unit", "fixed" };
+        public static readonly string[] Modes = { "smart", "area", "window", "unit", "fixed", "scroll" };
 
         public static string Known(string m)
         {
             return Array.IndexOf(Modes, m) >= 0 ? m : "smart";
         }
 
-        /// smart(자동 인식 + 끌기) · area(끌기만) · window(창) · unit(칸) · fixed(정한 크기)
+        /// smart(자동 인식 + 끌기) · area(끌기만) · window(창) · unit(칸) · fixed(정한 크기) · scroll(창·칸을 누르거나 끌어서, 내려 가며 길게)
         public string Mode
         {
             get { return mode; }

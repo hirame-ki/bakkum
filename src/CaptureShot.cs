@@ -226,6 +226,20 @@ namespace Bakkum
             return desk;
         }
 
+        /// 지금 화면의 한 곳을 읽는다(스크롤 캡처가 내려 가며 되풀이해 부른다). 마우스 포인터는 넣지 않는다.
+        internal static ScrollFrame GrabFrame(Box r)
+        {
+            IntPtr old = ScreenArea.UseRealPixels();
+            try
+            {
+                return ScrollFrame.FromBgra(r.Width, r.Height, Shoot(r, false));
+            }
+            finally
+            {
+                ScreenArea.Back(old);
+            }
+        }
+
         /// 실제 화면의 한 곳을 찍는다(실제 픽셀 스레드에서 부른다)
         static byte[] Shoot(Box r, bool cursor)
         {

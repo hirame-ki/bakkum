@@ -43,8 +43,8 @@ namespace Bakkum
         /// 확대경: 보이는 픽셀 수(홀수)와 한 픽셀의 크기(화면 점)
         const int MagN = 15, MagZ = 8;
         static readonly AreaGrip[] GripOrder = { AreaGrip.TopLeft, AreaGrip.Top, AreaGrip.TopRight, AreaGrip.Right, AreaGrip.BottomRight, AreaGrip.Bottom, AreaGrip.BottomLeft, AreaGrip.Left };
-        public static readonly string[] ModeIds = { "smart", "area", "window", "unit", "fixed" };
-        public static readonly string[] ModeLabels = { "새 캡처", "직접 지정", "창", "단위 영역", "크기 지정" };
+        public static readonly string[] ModeIds = { "smart", "area", "window", "unit", "fixed", "scroll" };
+        public static readonly string[] ModeLabels = { "새 캡처", "직접 지정", "창", "단위 영역", "크기 지정", "스크롤" };
         static readonly int[][] FixedPresets = { new[] { 640, 480 }, new[] { 800, 600 }, new[] { 1280, 720 }, new[] { 1920, 1080 } };
 
         readonly CaptureDesk desk;
@@ -79,8 +79,12 @@ namespace Bakkum
         Point mouse;
         bool finished, magOn, modeBarLow, syncing;
         string note = "";
+        /// 스크롤 캡처로 넘길 곳(넘길 때만)
+        Box? scrollTo;
 
         public Action<CaptureResult> Done;
+        /// 스크롤 캡처로 넘어간다(고른 곳, 실제 픽셀). 이때 Done은 부르지 않는다.
+        public Action<Box> Scroll;
 
         public CaptureSession(CaptureDesk desk, string mode, bool preview)
         {
@@ -312,7 +316,7 @@ namespace Bakkum
             modeHelp.Margin = new Thickness(2, 2, 0, 0);
             stack.Children.Add(modeHelp);
             modeBar = Wrap(stack);
-            modeBar.MaxWidth = 760;
+            modeBar.MaxWidth = 840;
         }
 
         void BuildAdjustBar()
@@ -328,6 +332,10 @@ namespace Bakkum
             fit.Margin = new Thickness(0, 0, 0, 6);
             fit.Click += delegate { Fit(); };
             row.Children.Add(fit);
+            var scroll = BarButton("스크롤", "Quiet", "이 곳을 내려 가며 길게 찍어요 (S)");
+            scroll.Content = BarGlyphText("scroll", "스크롤");
+            scroll.Click += delegate { BeginScroll(); };
+            row.Children.Add(scroll);
             var copy = BarButton("복사", "Quiet", "복사만 하고 닫아요 (Ctrl+C)");
             copy.Content = BarGlyphText("copy", "복사");
             copy.Click += delegate { Finish("copy"); };
@@ -348,7 +356,7 @@ namespace Bakkum
             help.Margin = new Thickness(2, 2, 0, 0);
             stack.Children.Add(help);
             adjustBar = Wrap(stack);
-            adjustBar.MaxWidth = 640;
+            adjustBar.MaxWidth = 740;
         }
 
         /// 크기 칸: Enter나 다른 곳을 누르면 그 크기로, Esc면 되돌린다
@@ -719,11 +727,12 @@ namespace Bakkum
             mouse = p;
             var r = sel.Release(mouse);
             if (from != null && from.IsMouseCaptured) from.ReleaseMouseCapture();
-            bool instant = sel.Mode == "window" || sel.Mode == "unit" || sel.Mode == "fixed" || settings.CaptureQuick;
+            bool instant = sel.Mode == "window" || sel.Mode == "unit" || sel.Mode == "fixed" || sel.Mode == "scroll" || settings.CaptureQuick;
             if (instant && (r == CaptureRelease.Clicked || r == CaptureRelease.Drawn))
             {
+                // 스크롤 방식에서는 Finish가 스크롤 캡처로 넘긴다. 너무 작아서 못 넘어갔으면 고른 채로 남는다.
                 Finish("");
-                return;
+                if (finished) return;
             }
             if (sel.Phase == CapturePhase.Pick)
             {
@@ -824,7 +833,7 @@ namespace Bakkum
                     break;
                 case System.Windows.Input.Key.S:
                     if (ctrl) Finish("save");
-                    else handled = false;
+                    else BeginScroll();
                     break;
                 case System.Windows.Input.Key.A:
                     if (ctrl) ChooseScreen();
@@ -1002,6 +1011,7 @@ namespace Bakkum
                 case "window": return "찍을 창을 누르세요 · Esc 취소";
                 case "unit": return "찍을 칸을 누르세요 · 휠로 넓게·좁게 · Esc 취소";
                 case "fixed": return "찍을 곳을 누르세요 · 방향키로 한 칸씩 · Esc 취소";
+                case "scroll": return "길게 찍을 창이나 칸을 누르세요 · 끌어서 그려도 돼요 · 휠로 넓게·좁게 · Esc 취소";
                 default: return "끌어서 그리거나, 눌러서 창·칸을 골라요 · 휠로 넓게·좁게 · Tab 방식 바꾸기 · Esc 취소";
             }
         }
@@ -1050,9 +1060,39 @@ namespace Bakkum
 
         // ── 끝내기 ──
 
+        /// 고른 곳(없으면 마우스 아래 인식한 자리)을 내려 가며 길게 찍으러 간다
+        void BeginScroll()
+        {
+            if (finished || sel.Pressed) return;
+            Rect? c = sel.Chosen;
+            if (c == null)
+            {
+                var h = sel.Hover;
+                if (h != null) c = ToRect(h.Value.Real);
+            }
+            if (c == null) return;
+            Box r = Box.Intersect(CaptureSelect.ToBox(c.Value), desk.Bounds);
+            // 내려 가며 읽는 곳은 모니터 하나 안이어야 한다
+            r = Box.Intersect(r, desk.ScreenAt(new Point(r.X + r.Width / 2, r.Y + r.Height / 2)).Real);
+            if (!CaptureScrollUi.BigEnough(r))
+            {
+                ShowNote("스크롤 캡처를 하기에는 너무 작아요");
+                return;
+            }
+            // 그림 확인·자동 시험처럼 받는 쪽이 없으면 아무 일도 하지 않는다
+            if (Scroll == null) return;
+            scrollTo = r;
+            End(null);
+        }
+
         void Finish(string how)
         {
             if (finished || sel.Pressed) return;
+            if (sel.Mode == "scroll" && how == "")
+            {
+                BeginScroll();
+                return;
+            }
             Rect? c = sel.Chosen;
             if (c == null)
             {
@@ -1101,6 +1141,12 @@ namespace Bakkum
                 if (dirty) settings.SaveQuietly();
             }
             foreach (var o in overlays) o.CloseQuietly();
+            if (scrollTo != null)
+            {
+                var go = Scroll;
+                if (go != null) go(scrollTo.Value);
+                return;
+            }
             var h = Done;
             if (h != null) h(result);
         }
