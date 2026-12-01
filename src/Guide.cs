@@ -88,7 +88,10 @@ namespace Bakkum
             steps.Children.Add(Step(Theme.Purple, "shape", "파일을 끌다가 " + key, "탐색기에서 파일을 잡고 끄는 동안 " + key + " 키를 누르면 메뉴가 떠요."));
             steps.Children.Add(Step(Theme.Orange, "check", "메뉴에 놓고 고르기", "칸 위에 파일을 놓고 할 일을 고르면 끝이에요. 숫자 키로 골라도 돼요."));
             steps.Children.Add(Step(Theme.Blue, "link", "오른쪽 클릭도 돼요", "파일을 오른쪽 클릭 → 보내기 → " + AppInfo.Name + "을 눌러도 같은 메뉴가 떠요."));
-            steps.Children.Add(Step(Theme.Indigo, "record", "화면 녹화는 시계 옆에서", "시계 옆 " + AppInfo.Name + " 아이콘을 오른쪽 클릭 → 화면 녹화를 누르면 돼요."));
+            // 캡처 단축키를 껐으면 시계 옆 메뉴만 알린다
+            string shot = CaptureKeys.TextOf("smart");
+            steps.Children.Add(Step(Theme.Indigo, "capture", string.IsNullOrEmpty(shot) ? "화면 캡처·녹화는 시계 옆에서" : "화면 캡처는 " + shot,
+                (string.IsNullOrEmpty(shot) ? "" : "어디서든 " + shot + "를 누르면 바로 찍어서 복사해요. ") + "시계 옆 " + AppInfo.Name + " 아이콘을 오른쪽 클릭 → 화면 캡처·녹화에서 녹화도 해요."));
             steps.Children.Add(Step(Theme.Green, "shield", "원본은 그대로예요", "결과는 원본 옆에 새 파일로 만들어요."));
             steps.Children.Add(Step(Theme.Sky, "ai", "AI는 고를 때만 써요", "요약·번역·문제 만들기는 설정에서 AI를 연결하면 쓸 수 있고, 보내기 전에 꼭 물어봐요."));
             columns.Children.Add(steps);

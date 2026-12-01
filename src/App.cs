@@ -252,6 +252,7 @@ namespace Bakkum
             trigger = new DragTrigger();
             trigger.Start();
             AppSettings.Changed += OnSettingsChanged;
+            CaptureKeys.Apply(true);
             bool quiet = flags.Contains("/background") || flags.Contains("/updated");
             if (flags.Contains("/updated")) Toast.ShowMessage("새 버전으로 바꿨어요", AppInfo.Name + " " + AppInfo.Version, false);
             if (files.Count > 0) ShowMenuForFiles(files);
@@ -336,12 +337,24 @@ namespace Bakkum
             tray.Text = AppInfo.Name;
             var menu = new System.Windows.Forms.ContextMenuStrip();
             menu.Items.Add("변환 메뉴 열기", null, delegate { ShowMenuForFiles(new List<string>()); });
+            // 화면 캡처·녹화: 캡처 방식들 · 캡처 목록 · 화면 녹화(메뉴의 '화면 캡처·녹화' 칸과 같은 차례)
+            var capture = new System.Windows.Forms.ToolStripMenuItem("화면 캡처·녹화");
+            foreach (string id in CaptureUi.StartIds)
+            {
+                string mode = id;
+                if (mode == "history") capture.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+                var item = new System.Windows.Forms.ToolStripMenuItem(CaptureUi.LabelOf(mode), null, delegate { CaptureUi.StartSoon(mode); });
+                item.Tag = mode;
+                capture.DropDownItems.Add(item);
+            }
+            capture.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
             var record = new System.Windows.Forms.ToolStripMenuItem("화면 녹화", null, delegate
             {
                 if (RecordUi.Recording) RecordUi.Stop();
                 else RecordUi.Open();
             });
-            menu.Items.Add(record);
+            capture.DropDownItems.Add(record);
+            menu.Items.Add(capture);
             var recent = new System.Windows.Forms.ToolStripMenuItem("최근 결과");
             menu.Items.Add(recent);
             menu.Items.Add("설정", null, delegate { OpenSettings(); });
@@ -351,6 +364,11 @@ namespace Bakkum
             menu.Opening += delegate
             {
                 record.Text = RecordUi.Recording ? "녹화 끝내기" : "화면 녹화";
+                foreach (var x in capture.DropDownItems.OfType<System.Windows.Forms.ToolStripMenuItem>())
+                {
+                    var tagged = x.Tag as string;
+                    if (tagged != null) x.ShortcutKeyDisplayString = CaptureUi.KeyOf(tagged);
+                }
                 recent.DropDownItems.Clear();
                 var made = Jobs.RecentOutputs().Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
                 recent.Enabled = made.Count > 0;
@@ -477,6 +495,7 @@ namespace Bakkum
         {
             if (trigger != null) trigger.Reload();
             if (AppInfo.RunningInstalled) Installer.SetRunAtStartup(AppSettings.Current.StartWithWindows);
+            CaptureKeys.Apply(false);
         }
 
         /// 끝내는 중(창들이 닫혀도 '저장 없이 닫기'로 보지 않게)
@@ -485,8 +504,10 @@ namespace Bakkum
         /// [프로그램 종료](알림 영역·설정 창): 하던 변환이 있으면 멈추고 끝낼지 묻는다. 끝내도 되면 true.
         public static bool AskStopJobs(Window owner)
         {
-            return !Jobs.Busy || Dialog.Ask(owner, Theme.Coral, "close", "하던 변환을 멈추고 끝낼까요?",
-                "지금 바꾸던 파일은 만들어지지 않아요. 원본은 그대로예요.", null, "계속 바꾸기", "멈추고 끝내기") == 1;
+            if (Jobs.Busy && Dialog.Ask(owner, Theme.Coral, "close", "하던 변환을 멈추고 끝낼까요?",
+                "지금 바꾸던 파일은 만들어지지 않아요. 원본은 그대로예요.", null, "계속 바꾸기", "멈추고 끝내기") != 1) return false;
+            // 표시·자르기를 하고 아직 복사·저장하지 않은 캡처 결과 창
+            return CaptureEditor.AskQuit(owner);
         }
 
         public static void Quit()
@@ -495,6 +516,9 @@ namespace Bakkum
             Quitting = true;
             if (MenuWindow.Current != null) MenuWindow.Current.CloseNow();
             RecordUi.StopForQuit();
+            CaptureUi.StopForQuit();
+            CaptureKeys.Stop();
+            CaptureEditor.CloseAll();
             try { if (trigger != null) trigger.Dispose(); } catch { }
             trigger = null;
             Jobs.CancelAll();
@@ -514,6 +538,8 @@ namespace Bakkum
                 var until = DateTime.UtcNow.AddSeconds(8);
                 while ((Jobs.Busy || RecordUi.Active) && DateTime.UtcNow < until) Thread.Sleep(100);
                 bool idle = !Jobs.Busy && !RecordUi.Active;
+                // 최근 캡처 목록에 쓰던 그림을 마저 쓴다
+                CaptureStore.WaitIdle(Math.Max(500, (int)(until - DateTime.UtcNow).TotalMilliseconds));
                 ui.BeginInvoke(new Action(delegate
                 {
                     Log.Write(idle ? "끝냄" : "끝냄(작업이 8초 안에 멈추지 않음)");
@@ -592,14 +618,14 @@ namespace Bakkum
             return 0;
         }
 
-        /// /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video 결과.png [ai:연결] [state:chatgpt,openrouter] [h:높이] (settings: [page:shape|slots|key|ai|other] [full]) (dialog: [state:autosub|autosub-base|naturalvoice|naturalvoice-memory]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)
+        /// /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video|capture-editor|capture-history|capture-overlay 결과.png [ai:연결] [state:chatgpt,openrouter] [h:높이] (settings: [page:shape|slots|key|ai|other] [full]) (dialog: [state:autosub|autosub-base|naturalvoice|naturalvoice-memory]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)
         /// 창을 화면 밖에 잠깐 띄워 그림으로 찍는다. 설정은 저장하지 않고, 네트워크·Claude Code도 부르지 않는다.
         public static int RenderWindow(string[] args)
         {
             Active = true;
             if (args.Length < 3)
             {
-                Print("사용: /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video 결과.png [ai:연결] [state:...] [h:높이] (settings: [page:쪽] [full]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)");
+                Print("사용: /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video|capture-editor|capture-history|capture-overlay 결과.png [ai:연결] [state:...] [h:높이] (settings: [page:쪽] [full]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)");
                 return 2;
             }
             string what = args[1].ToLowerInvariant();
@@ -727,6 +753,17 @@ namespace Bakkum
                 case "record-count":
                     w = RecordUi.PreviewCountdown();
                     break;
+                case "capture-editor":
+                    // state: plain(찍은 그대로) · marks(표시를 얹음) · crop(자르는 중)
+                    w = CaptureEditor.Preview(string.IsNullOrEmpty(state) ? "marks" : state);
+                    break;
+                case "capture-history":
+                    // state: list · select(여러 장 고르기) · empty
+                    w = CaptureHistoryWindow.Preview(string.IsNullOrEmpty(state) ? "list" : state);
+                    break;
+                case "capture-overlay":
+                    w = CaptureUi.PreviewOverlay(state);
+                    break;
                 case "record-area":
                     // state: start(고르기 전) · small(너무 작게 그림) · free · 16:9 · 9:16 · 1:1 · 4:5 · 4:3 · 3:4
                     w = RecordUi.PreviewPicker(state);
@@ -825,6 +862,7 @@ namespace Bakkum
             }
         }
 
+        /// 창에서 떼어 낸 내용을 그림으로(자동 시험도 쓴다)
         internal static void SnapDetached(Window w, FrameworkElement content, string outPng, double width)
         {
             var host = new System.Windows.Controls.Border { Background = Theme.Desk, Child = content, Width = width };
@@ -846,6 +884,7 @@ namespace Bakkum
             w.Close();
         }
 
+        /// 창을 화면 밖에 띄워 그림으로 찍고 닫는다(자동 시험도 쓴다)
         internal static void Snap(Window w, string outPng, double height)
         {
             w.WindowStartupLocation = WindowStartupLocation.Manual;

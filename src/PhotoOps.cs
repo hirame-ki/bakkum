@@ -709,7 +709,7 @@ namespace Bakkum
             return nx * nx + ny * ny <= 0.25;
         }
 
-        static void FillRegion(Bgra b, int x0, int y0, int w, int h, uint rgb, bool oval)
+        internal static void FillRegion(Bgra b, int x0, int y0, int w, int h, uint rgb, bool oval)
         {
             byte cr = (byte)(rgb >> 16), cg = (byte)(rgb >> 8), cb = (byte)rgb;
             for (int y = 0; y < h; y++)
@@ -726,7 +726,7 @@ namespace Bakkum
             }
         }
 
-        static void MosaicRegion(Bgra b, int x0, int y0, int w, int h, int block, bool oval)
+        internal static void MosaicRegion(Bgra b, int x0, int y0, int w, int h, int block, bool oval)
         {
             for (int by = 0; by < h; by += block)
             {
@@ -762,7 +762,7 @@ namespace Bakkum
             }
         }
 
-        static void BlurRegion(Bgra b, int x0, int y0, int w, int h, int radius, bool oval)
+        internal static void BlurRegion(Bgra b, int x0, int y0, int w, int h, int radius, bool oval)
         {
             var part = new byte[(long)w * h * 4];
             for (int y = 0; y < h; y++) Buffer.BlockCopy(b.P, ((y0 + y) * b.W + x0) * 4, part, y * w * 4, w * 4);

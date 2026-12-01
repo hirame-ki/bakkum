@@ -1322,9 +1322,9 @@ namespace Bakkum
             }
             if (a.Id == "record")
             {
-                CloseNow();
-                Favorites.CountUse(a);
-                RecordUi.Open();
+                // 화면 캡처·녹화: 파일 없이 바로 방식을 고른다
+                chosen = a;
+                ShowOptions(a.Label, a.OptionsFor(files));
                 return;
             }
             if (files.Count == 0)
@@ -1354,6 +1354,18 @@ namespace Bakkum
 
         void Run(MenuAction a, ActionOption o)
         {
+            if (a.Id == "record")
+            {
+                CloseNow();
+                Favorites.CountUse(a);
+                if (o.Id == "record")
+                {
+                    if (RecordUi.Recording) RecordUi.Stop();
+                    else RecordUi.Open();
+                }
+                else CaptureUi.StartSoon(o.Id);
+                return;
+            }
             // 놓은 파일을 모두 넘긴다. 이 칸이 못 받는 파일은 작업이 이름을 알려 주며 건너뛴다.
             var all = files.ToList();
             CloseNow();

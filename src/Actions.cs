@@ -336,6 +336,9 @@ namespace Bakkum
                 case "media":
                     MediaOptions(usable, opts);
                     break;
+                case "record":
+                    CaptureOptions(opts);
+                    break;
                 case "archive":
                     if (usable.Any(f => Formats.KindOf(f) == Kind.Archive)) opts.Add(new ActionOption("unpack", "풀기", "새 폴더에"));
                     opts.Add(new ActionOption("zip", "ZIP", "하나로 묶기"));
@@ -344,6 +347,29 @@ namespace Bakkum
                     break;
             }
             return opts;
+        }
+
+        /// 화면 캡처·녹화: 캡처 방식 여덟 · 캡처 목록 · 화면 녹화. 단축키를 정해 둔 방식은 아래 줄에 그 키를 보인다.
+        static void CaptureOptions(List<ActionOption> opts)
+        {
+            var s = AppSettings.Current;
+            Func<string, string, string, ActionOption> one = (id, label, sub) =>
+            {
+                string key = CaptureUi.KeyOf(id);
+                return new ActionOption(id, label, string.IsNullOrEmpty(key) ? sub : key);
+            };
+            int fw = s.CaptureFixedW > 0 ? s.CaptureFixedW : 800, fh = s.CaptureFixedH > 0 ? s.CaptureFixedH : 600;
+            int delay = s.CaptureDelay >= 1 && s.CaptureDelay <= 30 ? s.CaptureDelay : 3;
+            opts.Add(one("smart", "새 캡처", "저절로 맞춰서"));
+            opts.Add(one("area", "직접 지정", "끌어서 고르기"));
+            opts.Add(one("window", "창", "창 하나"));
+            opts.Add(one("unit", "단위 영역", "단추·칸 하나"));
+            opts.Add(one("full", "전체 화면", s.CaptureAllScreens ? "모든 모니터" : "모니터 하나"));
+            opts.Add(one("fixed", "크기 지정", fw + " × " + fh));
+            opts.Add(one("last", "지난 영역", "같은 곳 다시"));
+            opts.Add(one("delay", "시간 두고", delay + "초 뒤에"));
+            opts.Add(one("history", "캡처 목록", "최근 " + CaptureStore.MaxItems + "장"));
+            opts.Add(new ActionOption("record", RecordUi.Recording ? "녹화 끝내기" : "화면 녹화", RecordUi.Recording ? "지금 찍는 영상" : "내 화면을 영상으로"));
         }
 
         static bool HasPictures(string f)
@@ -631,7 +657,7 @@ namespace Bakkum
             new MenuAction("photo", "사진 손질", "가리기·자르기·보정", Kind.Image),
             new MenuAction("pdftool", "PDF 편집", "쪽·암호·워터마크", Kind.Pdf),
             new MenuAction("media", "영상·소리", "변환·편집·줄이기", Kind.Video, Kind.Audio),
-            new MenuAction("record", "화면 녹화", "내 화면을 영상으로"),
+            new MenuAction("record", "화면 캡처·녹화", "화면을 그림·영상으로"),
             new MenuAction("archive", "압축", "묶기·풀기", Kind.Unknown, Kind.Hwp, Kind.Word, Kind.Excel, Kind.Ppt, Kind.Pdf, Kind.Image, Kind.Text, Kind.Archive, Kind.Folder, Kind.Video, Kind.Audio),
             new MenuAction("ai", "AI로", "요약·번역·문제", Kind.Pdf, Kind.Hwp, Kind.Word, Kind.Excel, Kind.Ppt, Kind.Image, Kind.Text, Kind.Folder),
             new MenuAction("settings", "설정", "모양·키·AI")
