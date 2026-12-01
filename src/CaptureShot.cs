@@ -226,6 +226,70 @@ namespace Bakkum
             return desk;
         }
 
+        /// 지금의 모니터 배치만(그림 없이): 실제 픽셀 범위와 창 좌표 범위
+        internal static List<CaptureScreen> Layout()
+        {
+            var found = new List<CaptureScreen>();
+            var forms = System.Windows.Forms.Screen.AllScreens;
+            double s = MenuWindow.DpiScale();
+            IntPtr old = ScreenArea.UseRealPixels();
+            try
+            {
+                MonitorProc proc = delegate (IntPtr monitor, IntPtr hdc, ref Edges rect, IntPtr data)
+                {
+                    var info = new MonitorInfoEx { Size = Marshal.SizeOf(typeof(MonitorInfoEx)) };
+                    if (!GetMonitorInfo(monitor, ref info)) return true;
+                    var sc = new CaptureScreen
+                    {
+                        Device = info.Device ?? "",
+                        Real = new Box(info.Monitor.Left, info.Monitor.Top, info.Monitor.Right - info.Monitor.Left, info.Monitor.Bottom - info.Monitor.Top),
+                        Primary = (info.Flags & 1) != 0
+                    };
+                    if (sc.Real.Width > 0 && sc.Real.Height > 0) found.Add(sc);
+                    return true;
+                };
+                EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, proc, IntPtr.Zero);
+                GC.KeepAlive(proc);
+            }
+            finally
+            {
+                ScreenArea.Back(old);
+            }
+            foreach (var sc in found)
+            {
+                var f = forms.FirstOrDefault(x => string.Equals(x.DeviceName, sc.Device, StringComparison.OrdinalIgnoreCase));
+                var b = f != null ? f.Bounds : sc.Real;
+                sc.Dip = new Rect(b.Left / s, b.Top / s, b.Width / s, b.Height / s);
+            }
+            return found;
+        }
+
+        /// 실제 픽셀의 한 곳이 창 좌표로 어디인지. 그 곳의 가운데가 있는 모니터로 셈하고, 그 모니터의 배율과 범위(창 좌표)도 알려 준다.
+        internal static Rect DipOf(Box real, out double scale, out Rect screenDip)
+        {
+            var screens = Layout();
+            scale = MenuWindow.DpiScale();
+            screenDip = SystemParameters.WorkArea;
+            if (screens.Count == 0) return new Rect(real.X / scale, real.Y / scale, real.Width / scale, real.Height / scale);
+            double cx = real.X + real.Width / 2.0, cy = real.Y + real.Height / 2.0;
+            CaptureScreen at = null;
+            double best = double.MaxValue;
+            foreach (var sc in screens)
+            {
+                double dx = Math.Max(Math.Max(sc.Real.Left - cx, 0), cx - (sc.Real.Right - 1)), dy = Math.Max(Math.Max(sc.Real.Top - cy, 0), cy - (sc.Real.Bottom - 1));
+                double d = dx * dx + dy * dy;
+                if (d < best)
+                {
+                    best = d;
+                    at = sc;
+                }
+            }
+            scale = at.Scale;
+            screenDip = at.Dip;
+            Rect local = at.ToDip(new Rect(real.X, real.Y, real.Width, real.Height));
+            return new Rect(at.Dip.X + local.X, at.Dip.Y + local.Y, local.Width, local.Height);
+        }
+
         /// 지금 화면의 한 곳을 읽는다(스크롤 캡처가 내려 가며 되풀이해 부른다). 마우스 포인터는 넣지 않는다.
         internal static ScrollFrame GrabFrame(Box r)
         {
@@ -302,6 +366,9 @@ namespace Bakkum
                 Edges e;
                 if (DwmGetWindowAttribute(h, 9, out e, Marshal.SizeOf(typeof(Edges))) != 0 && !GetWindowRect(h, out e)) continue;
                 var real = new Box(e.Left, e.Top, e.Right - e.Left, e.Bottom - e.Top);
+                // 화면에 고정한 그림: 창에는 그림자 자리가 둘러 있으니 그림만 창으로 잡는다(다시 찍으면 그 그림 그대로)
+                Box? pinned = CapturePin.PictureOf(h, real);
+                if (pinned != null) real = pinned.Value;
                 Edges raw;
                 if (!GetWindowRect(h, out raw)) raw = e;
                 var w = new CaptureWin

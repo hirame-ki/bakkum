@@ -21,9 +21,9 @@ namespace Bakkum
 {
     public static class CaptureUi
     {
-        /// 시작 방식: 새 캡처 · 직접 지정 · 창 · 단위 영역 · 전체 화면 · 크기 지정 · 스크롤 캡처 · 지난 영역 · 시간 두고 · 캡처 목록
-        public static readonly string[] StartIds = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "last", "delay", "history" };
-        public static readonly string[] StartLabels = { "새 캡처", "직접 지정", "창", "단위 영역", "전체 화면", "크기 지정", "스크롤 캡처", "지난 영역 다시", "시간 두고 캡처", "캡처 목록" };
+        /// 시작 방식: 새 캡처 · 직접 지정 · 창 · 단위 영역 · 전체 화면 · 크기 지정 · 스크롤 캡처 · 찍어서 고정 · 지난 영역 · 시간 두고 · 캡처 목록
+        public static readonly string[] StartIds = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "pin", "last", "delay", "history" };
+        public static readonly string[] StartLabels = { "새 캡처", "직접 지정", "창", "단위 영역", "전체 화면", "크기 지정", "스크롤 캡처", "찍어서 고정", "지난 영역 다시", "시간 두고 캡처", "캡처 목록" };
 
         static CaptureSession session;
         static CaptureCountdown countdown;
@@ -165,7 +165,8 @@ namespace Bakkum
             }
             try
             {
-                session = new CaptureSession(desk, mode, false);
+                // 찍어서 고정: 새 캡처처럼 고르고, 찍으면 설정과 상관없이 화면에 고정한다
+                session = mode == "pin" ? new CaptureSession(desk, "smart", false, "pin") : new CaptureSession(desk, mode, false);
                 session.Done = delegate (CaptureResult r)
                 {
                     session = null;
@@ -209,22 +210,44 @@ namespace Bakkum
             };
         }
 
-        /// 찍은 뒤 할 일을 정한다. how: 고르기 막대에서 고른 것("" = 설정대로 · copy · save · edit),
-        /// after: 설정의 '찍은 뒤'(both · copy · editor), autoSave: 찍을 때마다 파일로도 저장.
+        /// 찍은 뒤 할 일을 정한다. how: 고르기 막대에서 고른 것("" = 설정대로 · copy · save · edit · pin),
+        /// after: 설정의 '찍은 뒤'(both · copy · editor · pin), autoSave: 찍을 때마다 파일로도 저장.
         internal static void Plan(string how, string after, bool autoSave, out bool copy, out bool edit, out bool save)
         {
+            bool pin;
+            Plan(how, after, autoSave, out copy, out edit, out save, out pin);
+        }
+
+        /// pin: 화면에 고정한다(복사도 한다. 결과 창은 열지 않는다).
+        internal static void Plan(string how, string after, bool autoSave, out bool copy, out bool edit, out bool save, out bool pin)
+        {
             how = how ?? "";
-            copy = how == "copy" || (how == "" && after != "editor");
-            edit = how == "edit" || (how == "" && after != "copy");
+            pin = how == "pin" || (how == "" && after == "pin");
+            copy = how == "copy" || how == "pin" || (how == "" && after != "editor");
+            edit = how == "edit" || (how == "" && after != "copy" && after != "pin");
             save = how == "save" || (how == "" && autoSave);
+        }
+
+        /// 그 방식으로 찍었을 때 쓸 '찍은 뒤'. 스크롤 캡처는 길어서 화면에 띄워 두기에 맞지 않으니,
+        /// '복사 + 화면에 고정'이어도 복사하고 결과 창을 연다(결과 창의 더 보기에서 고정할 수 있다).
+        internal static string AfterFor(string mode, string after)
+        {
+            return mode == "scroll" && after == "pin" ? "both" : after;
+        }
+
+        /// 알림 영역 메뉴의 '고정한 캡처 모두 닫기' 줄(고정한 것이 없으면 null). 화면 밖으로 밀려나 못 찾는 그림도 여기서 닫는다.
+        internal static string UnpinLabel()
+        {
+            int n = CapturePin.Count;
+            return n > 0 ? "고정한 캡처 모두 닫기 (" + n + "개)" : null;
         }
 
         /// 찍은 그림을 설정대로 보낸다: 지난 영역 기억 → 최근 목록 → (파일 저장) → (복사) → (결과 창 또는 알림)
         internal static void Deliver(CaptureResult r, CaptureEditor from)
         {
             var s = AppSettings.Current;
-            bool copy, edit, save;
-            Plan(r.How, s.CaptureAfter, s.CaptureAutoSave, out copy, out edit, out save);
+            bool copy, edit, save, pin;
+            Plan(r.How, AfterFor(r.Mode, s.CaptureAfter), s.CaptureAutoSave, out copy, out edit, out save, out pin);
             s.CaptureLast = FormatBox(r.Region);
             s.SaveQuietly();
             if (s.CaptureHistory) CaptureStore.Add(r);
@@ -245,7 +268,22 @@ namespace Bakkum
             if (copy)
             {
                 copied = Copy(r.Image);
-                if (!copied) App.Notify("화면 캡처", "다른 프로그램이 클립보드를 쓰고 있어서 복사하지 못했어요. 결과 창의 [복사]를 다시 눌러 주세요.", true);
+                if (!copied) App.Notify("화면 캡처", pin ? "다른 프로그램이 클립보드를 쓰고 있어서 복사하지 못했어요. 고정한 그림을 오른쪽 클릭해 [복사]를 눌러 주세요." : "다른 프로그램이 클립보드를 쓰고 있어서 복사하지 못했어요. 결과 창의 [복사]를 다시 눌러 주세요.", true);
+            }
+            if (pin)
+            {
+                // 그림이 화면에 떠 있는 것이 곧 알림이다(따로 알리지 않는다)
+                try
+                {
+                    CapturePin.Show(r);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("화면에 고정 실패: " + ex.GetType().Name);
+                    App.Notify("화면 캡처", "그림을 화면에 띄우지 못했어요." + (copied ? " 복사는 했어요." : ""), true);
+                }
+                if (from != null) from.Reveal();
+                return;
             }
             if (edit)
             {
@@ -413,6 +451,7 @@ namespace Bakkum
             if (countdown != null) countdown.Cancel();
             if (session != null) session.Cancel();
             CaptureScrollUi.Cancel();
+            CapturePin.CloseAll();
         }
 
         // ── 그림 확인 ──

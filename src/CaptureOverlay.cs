@@ -81,15 +81,22 @@ namespace Bakkum
         string note = "";
         /// 스크롤 캡처로 넘길 곳(넘길 때만)
         Box? scrollTo;
+        readonly string defaultHow;
 
         public Action<CaptureResult> Done;
         /// 스크롤 캡처로 넘어간다(고른 곳, 실제 픽셀). 이때 Done은 부르지 않는다.
         public Action<Box> Scroll;
 
-        public CaptureSession(CaptureDesk desk, string mode, bool preview)
+        public CaptureSession(CaptureDesk desk, string mode, bool preview) : this(desk, mode, preview, "")
+        {
+        }
+
+        /// defaultHow: 그냥 찍었을 때(Enter·[캡처]·두 번 누르기) 할 일. ""이면 설정대로, "pin"이면 화면에 고정.
+        public CaptureSession(CaptureDesk desk, string mode, bool preview, string defaultHow)
         {
             this.desk = desk;
             this.preview = preview;
+            this.defaultHow = defaultHow ?? "";
             settings = AppSettings.Current;
             myPid = Process.GetCurrentProcess().Id;
             sel = new CaptureSelect(desk.Bounds, mode);
@@ -336,6 +343,10 @@ namespace Bakkum
             scroll.Content = BarGlyphText("scroll", "스크롤");
             scroll.Click += delegate { BeginScroll(); };
             row.Children.Add(scroll);
+            var pin = BarButton("고정", "Quiet", "찍어서 화면 맨 위에 띄워 둬요. 끌어서 옮길 수 있어요 (P)");
+            pin.Content = BarGlyphText("pin", "고정");
+            pin.Click += delegate { Finish("pin"); };
+            row.Children.Add(pin);
             var copy = BarButton("복사", "Quiet", "복사만 하고 닫아요 (Ctrl+C)");
             copy.Content = BarGlyphText("copy", "복사");
             copy.Click += delegate { Finish("copy"); };
@@ -347,7 +358,7 @@ namespace Bakkum
             var cancel = BarButton("취소", "Quiet", "Esc · 오른쪽 클릭은 다시 고르기");
             cancel.Click += delegate { Cancel(); };
             row.Children.Add(cancel);
-            string after = settings.CaptureAfter == "copy" ? "복사해요" : settings.CaptureAfter == "editor" ? "결과 창을 열어요" : "복사하고 결과 창을 열어요";
+            string after = defaultHow == "pin" || settings.CaptureAfter == "pin" ? "복사하고 화면에 고정해요" : settings.CaptureAfter == "copy" ? "복사해요" : settings.CaptureAfter == "editor" ? "결과 창을 열어요" : "복사하고 결과 창을 열어요";
             var go = BarButton("캡처", "Primary", after + " (Enter · 두 번 누르기)");
             go.Click += delegate { Finish(""); };
             row.Children.Add(go);
@@ -356,7 +367,7 @@ namespace Bakkum
             help.Margin = new Thickness(2, 2, 0, 0);
             stack.Children.Add(help);
             adjustBar = Wrap(stack);
-            adjustBar.MaxWidth = 740;
+            adjustBar.MaxWidth = 830;
         }
 
         /// 크기 칸: Enter나 다른 곳을 누르면 그 크기로, Esc면 되돌린다
@@ -840,6 +851,10 @@ namespace Bakkum
                     else handled = false;
                     break;
                 case System.Windows.Input.Key.M: ToggleMagnifier(); break;
+                case System.Windows.Input.Key.P:
+                    if (ctrl) handled = false;
+                    else Finish("pin");
+                    break;
                 case System.Windows.Input.Key.L: ChooseLast(); break;
                 case System.Windows.Input.Key.Tab: NextMode(shift ? -1 : 1); break;
                 default: handled = false; break;
@@ -1093,6 +1108,7 @@ namespace Bakkum
                 BeginScroll();
                 return;
             }
+            if (how == "") how = defaultHow;
             Rect? c = sel.Chosen;
             if (c == null)
             {
