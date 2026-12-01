@@ -34,8 +34,8 @@ namespace Bakkum
 
         /// 단축키를 둘 수 있는 방식(CaptureUi.StartIds와 같은 차례)
         public static readonly string[] Modes = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "pin", "zoom", "draw", "last", "delay", "history" };
-        /// 처음 깔았을 때: 새 캡처 Ctrl+Shift+S, 화면 확대 Ctrl+Alt+Z, 화면에 그리기 Ctrl+Alt+D(PrtSc는 윈도우 캡처 도구에 둔다)
-        public const string DefaultSmart = "Ctrl+Shift+S";
+        /// 처음 깔았을 때: 새 캡처 Ctrl+Alt+S, 화면 확대 Ctrl+Alt+Z, 화면에 그리기 Ctrl+Alt+D(PrtSc는 윈도우 캡처 도구에 둔다)
+        public const string DefaultSmart = "Ctrl+Alt+S";
         public const string DefaultZoom = "Ctrl+Alt+Z";
         public const string DefaultDraw = "Ctrl+Alt+D";
 
