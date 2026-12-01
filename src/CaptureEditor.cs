@@ -1074,12 +1074,31 @@ namespace Bakkum
             layer.InvalidateVisual();
         }
 
+        /// 지금 확대 비율과, 세로·가로로 넘겨 볼 것이 있는지(시험이 본다)
+        internal double ZoomForTest
+        {
+            get { return zoom; }
+        }
+
+        internal bool CanScrollDownForTest
+        {
+            get { return scroll.ScrollableHeight > 1; }
+        }
+
+        internal bool CanScrollAcrossForTest
+        {
+            get { return scroll.ScrollableWidth > 1; }
+        }
+
         double FitZoom()
         {
             var v = ViewRect();
             double aw = Math.Max(60, (scroll.ActualWidth > 0 ? scroll.ActualWidth : Width - 60) - StageMargin * 2 - 8);
             double ah = Math.Max(60, (scroll.ActualHeight > 0 ? scroll.ActualHeight : Height - 300) - StageMargin * 2 - 8);
-            double f = Math.Min(aw / v.Width, ah / v.Height) * dpi;
+            double all = Math.Min(aw / v.Width, ah / v.Height) * dpi;
+            // 아주 긴 그림(스크롤 캡처): 한눈에 다 넣으면 글자를 읽을 수 없다. 가로를 맞추고 세로로 넘겨 본다(세로 스크롤 막대 자리는 비워 둔다).
+            double wide = Math.Max(60, aw - SystemParameters.VerticalScrollBarWidth) / v.Width * dpi;
+            double f = all < wide * 0.5 ? wide : all;
             return Math.Max(0.02, Math.Min(1, f));
         }
 
@@ -2596,15 +2615,15 @@ namespace Bakkum
         void ShowModes(FrameworkElement target)
         {
             var items = new List<CapMenuItem>();
-            string[] ids = { "smart", "area", "window", "unit", "full", "fixed", "last", "delay", "history" };
-            string[] glyphs = { "capture", "crop", "frame", "target", "image", "resize", "undo", "clock", "book" };
+            string[] ids = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "last", "delay", "history" };
+            string[] glyphs = { "capture", "crop", "frame", "target", "image", "resize", "scroll", "undo", "clock", "book" };
             for (int i = 0; i < ids.Length; i++)
             {
                 string id = ids[i];
                 string key = CaptureUi.KeyOf(id);
                 if (id == "smart" && string.IsNullOrEmpty(key)) key = "Ctrl+N";
                 items.Add(new CapMenuItem { Text = CaptureUi.LabelOf(id), Glyph = glyphs[i], Key = key, Run = delegate { NewCapture(id); } });
-                if (id == "fixed") items.Add(null);
+                if (id == "scroll") items.Add(null);
             }
             CapMenu.Show(target, items, false);
         }

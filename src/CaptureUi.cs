@@ -21,9 +21,9 @@ namespace Bakkum
 {
     public static class CaptureUi
     {
-        /// 시작 방식: 새 캡처 · 직접 지정 · 창 · 단위 영역 · 전체 화면 · 크기 지정 · 지난 영역 · 시간 두고 · 캡처 목록
-        public static readonly string[] StartIds = { "smart", "area", "window", "unit", "full", "fixed", "last", "delay", "history" };
-        public static readonly string[] StartLabels = { "새 캡처", "직접 지정", "창", "단위 영역", "전체 화면", "크기 지정", "지난 영역 다시", "시간 두고 캡처", "캡처 목록" };
+        /// 시작 방식: 새 캡처 · 직접 지정 · 창 · 단위 영역 · 전체 화면 · 크기 지정 · 스크롤 캡처 · 지난 영역 · 시간 두고 · 캡처 목록
+        public static readonly string[] StartIds = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "last", "delay", "history" };
+        public static readonly string[] StartLabels = { "새 캡처", "직접 지정", "창", "단위 영역", "전체 화면", "크기 지정", "스크롤 캡처", "지난 영역 다시", "시간 두고 캡처", "캡처 목록" };
 
         static CaptureSession session;
         static CaptureCountdown countdown;
@@ -75,6 +75,12 @@ namespace Bakkum
             }
             if (busy)
             {
+                // 스크롤 캡처 중에 다시 부르면(단축키를 한 번 더 누르면) 여기까지 찍고 끝낸다
+                if (CaptureScrollUi.Active)
+                {
+                    CaptureScrollUi.StopNow();
+                    return;
+                }
                 // 이미 고르는 중: 덮는 창을 다시 앞으로
                 if (session != null)
                 {
@@ -166,6 +172,17 @@ namespace Bakkum
                     busy = false;
                     if (r != null) Deliver(r, from);
                     else if (from != null) from.Reveal();
+                };
+                session.Scroll = delegate (Box where)
+                {
+                    // 고르기 화면은 닫혔고, 이제 진짜 화면을 내려 가며 찍는다. 끝날 때까지 다른 캡처는 시작하지 않는다.
+                    session = null;
+                    CaptureScrollUi.Start(desk, where, delegate (CaptureResult r)
+                    {
+                        busy = false;
+                        if (r != null) Deliver(r, from);
+                        else if (from != null) from.Reveal();
+                    });
                 };
                 session.Show();
             }
@@ -395,6 +412,7 @@ namespace Bakkum
         {
             if (countdown != null) countdown.Cancel();
             if (session != null) session.Cancel();
+            CaptureScrollUi.Cancel();
         }
 
         // ── 그림 확인 ──
@@ -448,11 +466,11 @@ namespace Bakkum
             dc.DrawRoundedRectangle(Theme.Frozen(Theme.Hex(0x4C6EF5)), null, new Rect(r.Right - 180, r.Bottom - 70, 140, 44), 10, 10);
         }
 
-        /// state: pick(칸 위에 마우스) · window(창 방식) · adjust(고른 뒤) · fixed(크기 지정) · area(직접 지정)
+        /// state: pick(칸 위에 마우스) · window(창 방식) · adjust(고른 뒤) · fixed(크기 지정) · area(직접 지정) · scroll(스크롤 방식)
         public static Window PreviewOverlay(string state)
         {
             var desk = DemoDesk();
-            string mode = state == "fixed" ? "fixed" : state == "area" ? "area" : state == "window" ? "window" : "smart";
+            string mode = state == "fixed" ? "fixed" : state == "area" ? "area" : state == "window" ? "window" : state == "scroll" ? "scroll" : "smart";
             var s = new CaptureSession(desk, mode, true);
             if (state == "adjust") s.PreviewAt(new Point(700, 500), "adjust", new Rect(174, 204, 952, 300));
             else s.PreviewAt(new Point(700, 300), "pick", null);

@@ -349,7 +349,7 @@ namespace Bakkum
             return opts;
         }
 
-        /// 화면 캡처·녹화: 캡처 방식 여덟 · 캡처 목록 · 화면 녹화. 단축키를 정해 둔 방식은 아래 줄에 그 키를 보인다.
+        /// 화면 캡처·녹화: 캡처 방식 아홉 · 캡처 목록 · 화면 녹화. 단축키를 정해 둔 방식은 아래 줄에 그 키를 보인다.
         static void CaptureOptions(List<ActionOption> opts)
         {
             var s = AppSettings.Current;
@@ -366,6 +366,7 @@ namespace Bakkum
             opts.Add(one("unit", "단위 영역", "단추·칸 하나"));
             opts.Add(one("full", "전체 화면", s.CaptureAllScreens ? "모든 모니터" : "모니터 하나"));
             opts.Add(one("fixed", "크기 지정", fw + " × " + fh));
+            opts.Add(one("scroll", "스크롤 캡처", "긴 화면을 한 장으로"));
             opts.Add(one("last", "지난 영역", "같은 곳 다시"));
             opts.Add(one("delay", "시간 두고", delay + "초 뒤에"));
             opts.Add(one("history", "캡처 목록", "최근 " + CaptureStore.MaxItems + "장"));

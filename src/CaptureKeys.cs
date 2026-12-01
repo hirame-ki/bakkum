@@ -26,7 +26,7 @@ namespace Bakkum
         static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
         /// 단축키를 둘 수 있는 방식(CaptureUi.StartIds와 같은 차례)
-        public static readonly string[] Modes = { "smart", "area", "window", "unit", "full", "fixed", "last", "delay", "history" };
+        public static readonly string[] Modes = { "smart", "area", "window", "unit", "full", "fixed", "scroll", "last", "delay", "history" };
         /// 처음 깔았을 때: 새 캡처만 Ctrl+Shift+X(PrtSc는 윈도우 캡처 도구에 둔다)
         public const string DefaultSmart = "Ctrl+Shift+X";
 
