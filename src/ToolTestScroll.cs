@@ -29,6 +29,9 @@ namespace Bakkum
             /// 지금 맨 윗줄과, 부드럽게 내려갈 때의 목표 줄
             public int Scroll, Target;
             public int Header, Footer;
+            /// 머리말 바탕을 쪽 바탕과 같은 흰색으로(글자만 진하다), 그 아래 이만큼의 줄에 옅은 그림자(아래 내용이 비쳐 보인다)
+            public bool WhiteHeader;
+            public int Shadow;
             public bool Bar, Button, Hover, Frozen, Smooth, Accel, Gif;
             public int HoverY = -1, Step = 100, Wheels, GifTick;
             /// 내린 뒤 이만큼의 화면 읽기 동안은 글이 조금 다르게 그려진다(흐릿하게 먼저 그리고 고치는 프로그램 흉내)
@@ -217,7 +220,22 @@ namespace Bakkum
                 if (Bar) DrawBar(px, W, W - BarW);
                 for (int y = 0; y < Header; y++)
                 {
-                    for (int x = 0; x < W; x++) px[y * W + x] = ((x / 7 + y) % 5 == 0) ? unchecked((int)0xFFE7F5FF) : unchecked((int)0xFF2B3A67);
+                    for (int x = 0; x < W; x++)
+                    {
+                        if (!WhiteHeader) px[y * W + x] = ((x / 7 + y) % 5 == 0) ? unchecked((int)0xFFE7F5FF) : unchecked((int)0xFF2B3A67);
+                        else px[y * W + x] = y >= Header / 3 && y < Header * 2 / 3 && x >= 4 && x < W / 3 && (x * 7 + y * 3) % 5 < 2 ? unchecked((int)0xFF222222) : White;
+                    }
+                }
+                for (int y = Header; y < Math.Min(H, Header + Shadow); y++)
+                {
+                    // 반투명한 검은 그림자: 아래 픽셀의 밝기를 줄마다 덜 줄인다
+                    int keep = 256 - 48 * (Header + Shadow - y) / Shadow;
+                    for (int x = 0; x < W; x++)
+                    {
+                        int v = px[y * W + x];
+                        int r = ((v >> 16) & 255) * keep >> 8, g = ((v >> 8) & 255) * keep >> 8, b = (v & 255) * keep >> 8;
+                        px[y * W + x] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
+                    }
                 }
                 for (int y = H - Footer; y < H; y++)
                 {
@@ -283,7 +301,7 @@ namespace Bakkum
                         }
                     }
                 }
-                for (int y = 0; y < Header; y++) Array.Copy(first.Px, y * W, e, y * W, W);
+                for (int y = 0; y < Header + Shadow; y++) Array.Copy(first.Px, y * W, e, y * W, W);
                 for (int y = H - Footer; y < H; y++) Array.Copy(end.Px, y * W, e, (total - H + y) * W, W);
                 if (Button)
                 {
@@ -413,6 +431,23 @@ namespace Bakkum
             img = run.Done ? run.Stitch.Finish() : null;
             diff = ScrollDiff(img, busy.Expected(0, busy.MaxScroll), 480);
             Check("스크롤 캡처: 머리말은 맨 위에, 바닥글·떠 있는 단추는 맨 아래에 한 번만, 스크롤 막대·마우스 올린 줄은 깨끗하게", run.Why == "end" && diff == null, run.Why + " · " + (diff == null ? "같음" : diff + ScrollLog(run)));
+
+            // 흰 바탕 머리말(글자만 진하다)과 그 아래 옅은 그림자: 이음매마다 머리말 글자·그림자 띠가 끼지 않는다.
+            // 브라우저에서 찾은 것(배율 100%에서도 난다): 늘 뒤 장이 덮어쓰면 뒤 장 맨 위의 머리말이 앞 장의 깨끗한 내용을 덮었다.
+            var white = new FakeScroll(480, 600, 5200, 21, 0, 0) { Header = 48, WhiteHeader = true, Shadow = 8 };
+            run = ScrollAuto(white);
+            ScrollDrive(run, null, 120000);
+            img = run.Done ? run.Stitch.Finish() : null;
+            diff = ScrollDiff(img, white.Expected(0, white.MaxScroll), 480);
+            Check("스크롤 캡처: 흰 바탕 머리말·그림자는 맨 위에 한 번만, 이음매마다 끼어들지 않는다", run.Why == "end" && diff == null, run.Why + " · " + (diff == null ? "같음" : diff + ScrollLog(run)));
+
+            // 낮은 곳(130줄)이 찍는 곳보다 높은 한 가지 색 띠를 지난다: 휠을 보내도 화면이 같았던 걸음을 잊지 않는다(잊으면 40줄이 빠졌다)
+            var low = new FakeScroll(400, 130, 3000, 34, 0, 0) { Step = 40 };
+            run = ScrollAuto(low);
+            ScrollDrive(run, null, 300000);
+            img = run.Done ? run.Stitch.Finish() : null;
+            diff = ScrollDiff(img, low.Expected(0, low.MaxScroll), 400);
+            Check("스크롤 캡처: 낮은 곳이 한 가지 색 띠를 지나도 줄이 빠지지 않는다", run.Why == "end" && diff == null, run.Why + " · " + (diff == null ? "같음" : diff + ScrollLog(run)));
 
             // 머리말이 처음에는 없다가 내리면 붙는 쪽: 결과에는 머리말이 없어야 한다(쪽의 진짜 맨 위가 보인다)
             var sticky = new FakeScroll(480, 600, 4000, 15, 0, 0);

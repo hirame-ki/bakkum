@@ -75,6 +75,9 @@ namespace Bakkum
                 if (what == "capture") CaptureTests();
                 // 스크롤 캡처를 진짜 휠 입력으로 끝까지: 마우스 포인터를 몇 초 시험 창으로 가져가므로 기본 묶음에 넣지 않았다(PC를 쓰지 않을 때 돌린다)
                 if (what == "capturewheel") CaptureWheelTests();
+                // 스크롤 캡처의 계산만(창·진짜 화면·브라우저 없이 지어낸 쪽으로): 이어 붙인 그림이 쪽과 픽셀까지 같은지
+                if (what == "scroll") CapScrollChecks();
+                if (what == "scrolllab") ScrollLab();
                 // 캡처의 AI 도구(배경 지우기·화질 개선): 계산과 받기는 재료 없이, 진짜 모델은 시험 폴더의 capture_ai\ 파일로(인터넷 안 씀)
                 if (what == "captureai") CaptureAiTests();
                 // HTML을 화면 그대로: 지어낸 HTML 슬라이드를 이 PC의 브라우저(Edge·Chrome)로 찍어 PPT·PDF로(인터넷 안 씀)

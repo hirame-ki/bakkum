@@ -15,6 +15,11 @@
 #   capture (screen capture: selection math on a made-up desktop, shortcut keys, marks, the recent list and the
 #   result window; scrolling capture stitched from a made-up long page and from a small test window shown on the real
 #   screen for a few seconds; it saves pictures of its windows as capture_*.png in -Dir. The real screen is only measured, never saved).
+#   scroll (only the scrolling-capture math from the capture suite: made-up pages, no window, no real screen, no browser.
+#   Not in the default set; capture already runs it).
+#   scrolllab (scrolling-capture lab, not in the default set: made-up pages, then, if -Dir\lab.txt exists, each of its lines
+#   "name page.html os-scale page-zoom width height by|wheel|smooth [1=real time]" opens that page (in -Dir) in this PC's
+#   Edge or Chrome with no window, scrolls it down, stitches it and saves lab_<name>_out.png and lab_<name>_truth.png in -Dir).
 #   capturewheel (scrolling capture driven by real mouse-wheel input on a small test window: it takes the mouse pointer for
 #   about four seconds, so run it only when nobody is using the PC. Not in the default set).
 #   captureai (the capture AI tools, background removal and upscaling: the math and the download-and-verify path run with
