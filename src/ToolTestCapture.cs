@@ -721,7 +721,7 @@ namespace Bakkum
 
             var st = AppSettings.Current;
             st.CaptureKeys = null;
-            Check("처음에는 새 캡처 Ctrl+Shift+S · 화면 확대 Ctrl+Shift+Z · 화면에 그리기 Ctrl+Shift+D", CaptureKeys.Current().Count == 3 && CaptureKeys.TextOf("smart") == "Ctrl+Shift+S" && CaptureKeys.TextOf("zoom") == "Ctrl+Shift+Z" && CaptureKeys.TextOf("draw") == "Ctrl+Shift+D" && CaptureKeys.TextOf("area") == "" && CaptureKeys.TextOf(null) == "" && CaptureKeys.Signature(null) == "(기본)", CaptureKeys.TextOf("smart"));
+            Check("처음에는 새 캡처 Ctrl+Shift+S · 화면 확대 Ctrl+Alt+Z · 화면에 그리기 Ctrl+Alt+D", CaptureKeys.Current().Count == 3 && CaptureKeys.TextOf("smart") == "Ctrl+Shift+S" && CaptureKeys.TextOf("zoom") == "Ctrl+Alt+Z" && CaptureKeys.TextOf("draw") == "Ctrl+Alt+D" && CaptureKeys.TextOf("area") == "" && CaptureKeys.TextOf(null) == "" && CaptureKeys.Signature(null) == "(기본)", CaptureKeys.TextOf("smart"));
             string moved;
             var map = CaptureKeys.With("area", "ctrl+shift+s", out moved);
             Check("다른 방식이 쓰던 키를 고르면 그쪽은 끄고 알려 준다", map != null && map["area"] == "Ctrl+Shift+S" && map["smart"] == "" && moved == "smart" && map.Count == CaptureKeys.Modes.Length, moved);
@@ -729,11 +729,11 @@ namespace Bakkum
             Check("쓸 수 없는 키·모르는 방식은 받지 않는다", CaptureKeys.With("area", "Ctrl+C", out none) == null && CaptureKeys.With("없는방식", "F9", out none) == null, null);
             var off = CaptureKeys.With("smart", "", out moved);
             st.CaptureKeys = off;
-            Check("끄면 꺼진 채로 남는다(처음 키가 되살아나지 않는다)", off != null && moved == null && CaptureKeys.Current().Count == 2 && CaptureKeys.TextOf("smart") == "" && off["zoom"] == "Ctrl+Shift+Z", null);
-            Check("표를 한 줄 글로(열 때 값과 견준다)", CaptureKeys.Signature(map) == "smart=|area=Ctrl+Shift+S|window=|unit=|full=|fixed=|scroll=|pin=|zoom=Ctrl+Shift+Z|draw=Ctrl+Shift+D|last=|delay=|history=" && CaptureKeys.Signature(map) != CaptureKeys.Signature(off), CaptureKeys.Signature(map));
+            Check("끄면 꺼진 채로 남는다(처음 키가 되살아나지 않는다)", off != null && moved == null && CaptureKeys.Current().Count == 2 && CaptureKeys.TextOf("smart") == "" && off["zoom"] == "Ctrl+Alt+Z", null);
+            Check("표를 한 줄 글로(열 때 값과 견준다)", CaptureKeys.Signature(map) == "smart=|area=Ctrl+Shift+S|window=|unit=|full=|fixed=|scroll=|pin=|zoom=Ctrl+Alt+Z|draw=Ctrl+Alt+D|last=|delay=|history=" && CaptureKeys.Signature(map) != CaptureKeys.Signature(off), CaptureKeys.Signature(map));
             st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+X" }, { "area", "ctrl+shift+x" }, { "window", "Ctrl+C" }, { "없는방식", "F9" }, { "full", "f9" } };
             var cur = CaptureKeys.Current();
-            Check("설정 파일의 겹친 키·잘못된 키·모르는 방식은 뺀다(화면 확대·그리기는 처음 키)", cur.Count == 4 && cur["smart"] == "Ctrl+Shift+X" && cur["full"] == "F9" && cur["zoom"] == "Ctrl+Shift+Z", string.Join(",", cur.Select(kv => kv.Key + "=" + kv.Value)));
+            Check("설정 파일의 겹친 키·잘못된 키·모르는 방식은 뺀다(화면 확대·그리기는 처음 키)", cur.Count == 4 && cur["smart"] == "Ctrl+Shift+X" && cur["full"] == "F9" && cur["zoom"] == "Ctrl+Alt+Z", string.Join(",", cur.Select(kv => kv.Key + "=" + kv.Value)));
             st.CaptureKeys = null;
         }
 

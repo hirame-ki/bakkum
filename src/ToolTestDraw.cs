@@ -842,15 +842,15 @@ namespace Bakkum
             var js = new System.Web.Script.Serialization.JavaScriptSerializer();
             var old = js.Deserialize<AppSettings>("{\"CaptureKeys\":{\"smart\":\"Ctrl+Shift+X\"},\"CaptureAfter\":\"copy\"}");
             st.CaptureKeys = old.CaptureKeys;
-            bool oldKeys = CaptureKeys.TextOf("smart") == "Ctrl+Shift+X" && CaptureKeys.TextOf("zoom") == "Ctrl+Shift+Z" && CaptureKeys.TextOf("draw") == "Ctrl+Shift+D";
+            bool oldKeys = CaptureKeys.TextOf("smart") == "Ctrl+Shift+X" && CaptureKeys.TextOf("zoom") == "Ctrl+Alt+Z" && CaptureKeys.TextOf("draw") == "Ctrl+Alt+D";
             Check("설정: 예전 설정 파일(Ctrl+Shift+X 저장)은 그 키 그대로 두고, 새 화면 확대·그리기 키만 처음 값으로 붙는다", old.CaptureZoomStart == 2 && old.CaptureZoomSmooth && old.CaptureAfter == "copy" && oldKeys,
                 CaptureKeys.TextOf("smart") + " · " + CaptureKeys.TextOf("zoom") + " · " + CaptureKeys.TextOf("draw"));
-            st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+X" }, { "area", "Ctrl+Shift+Z" } };
-            bool taken = CaptureKeys.TextOf("area") == "Ctrl+Shift+Z" && CaptureKeys.TextOf("zoom") == "" && CaptureKeys.TextOf("draw") == "Ctrl+Shift+D";
+            st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+X" }, { "area", "Ctrl+Alt+Z" } };
+            bool taken = CaptureKeys.TextOf("area") == "Ctrl+Alt+Z" && CaptureKeys.TextOf("zoom") == "" && CaptureKeys.TextOf("draw") == "Ctrl+Alt+D";
             string moved;
             var offMap = CaptureKeys.With("zoom", "", out moved);
             st.CaptureKeys = offMap;
-            bool stayOff = CaptureKeys.TextOf("zoom") == "" && offMap.ContainsKey("zoom") && CaptureKeys.TextOf("draw") == "Ctrl+Shift+D";
+            bool stayOff = CaptureKeys.TextOf("zoom") == "" && offMap.ContainsKey("zoom") && CaptureKeys.TextOf("draw") == "Ctrl+Alt+D";
             Check("설정: 다른 방식에 정해 둔 키가 먼저이고(처음 키는 붙지 않는다), 끈 화면 확대는 꺼진 채로 남는다", taken && stayOff, CaptureKeys.TextOf("area") + " / " + CaptureKeys.TextOf("zoom"));
             st.CaptureKeys = null;
             var round = js.Deserialize<AppSettings>(js.Serialize(new AppSettings { CaptureZoomStart = 1.75, CaptureZoomSmooth = false, CaptureZoomSoft = false }));
@@ -861,7 +861,7 @@ namespace Bakkum
             var w = new SettingsWindow("capture");
             try
             {
-                Check("설정 창: 단축키 칸에 화면 확대 Ctrl + Shift + Z · 화면에 그리기 Ctrl + Shift + D", w.CaptureKeyTextForTest("zoom") == "Ctrl + Shift + Z" && w.CaptureKeyTextForTest("draw") == "Ctrl + Shift + D" && w.CaptureKeyTextForTest("smart") == CaptureKeys.Pretty(CaptureKeys.DefaultSmart),
+                Check("설정 창: 단축키 칸에 화면 확대 Ctrl + Alt + Z · 화면에 그리기 Ctrl + Alt + D", w.CaptureKeyTextForTest("zoom") == "Ctrl + Alt + Z" && w.CaptureKeyTextForTest("draw") == "Ctrl + Alt + D" && w.CaptureKeyTextForTest("smart") == CaptureKeys.Pretty(CaptureKeys.DefaultSmart),
                     w.CaptureKeyTextForTest("zoom") + " · " + w.CaptureKeyTextForTest("draw"));
             }
             finally
@@ -1015,7 +1015,25 @@ namespace Bakkum
                 catch (InvalidOperationException) { }
             }
             Check("메뉴에서 연 확대: 캡처·녹화 준비 중이 아니면 연다(220ms 뒤에도 다시 확인)", !CaptureUi.ZoomBlocked() && !CaptureZoom.Active, null);
+
+            // 처음 키(Ctrl+Alt+Z)로 그리기 중 확대 키를 누르면: 되돌리기로 받지 않고(Alt가 섞인 조합) 끝낼지 한 번 묻는다
             st.CaptureKeys = null;
+            var dz = CaptureZoom.ForTest(sc, new Point(640, 360), "draw", 2, false);
+            try
+            {
+                dz.PressAt(new Point(100, 100), NoMods, false);
+                dz.MovedTo(new Point(200, 200), true);
+                dz.ReleaseAt(new Point(200, 200));
+                dz.FromHotkey("zoom");
+                bool kept = !dz.FinishedForTest && dz.InkForTest.State.Marks.Count == 1 && dz.TagForTest.StartsWith("그린 것이 있어요", StringComparison.Ordinal);
+                bool altKey = !dz.HandleKey(Key.Z, Ctrl | Alt) && dz.InkForTest.State.Marks.Count == 1;
+                Check("화면에 그리기: 처음 키 Ctrl+Alt+Z(확대)를 누르면 그린 것을 되돌리지 않고 끝낼지 한 번 묻는다", kept && altKey, dz.TagForTest);
+            }
+            finally
+            {
+                try { dz.Close(); }
+                catch (InvalidOperationException) { }
+            }
         }
 
         static void DrawPictures()
