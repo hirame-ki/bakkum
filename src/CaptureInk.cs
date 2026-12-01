@@ -16,6 +16,7 @@ namespace Bakkum
 
         public CapState State = new CapState();
         readonly List<CapState> undo = new List<CapState>();
+        readonly List<CapState> redo = new List<CapState>();
         /// 그림 크기(그림 픽셀). 그리는 것은 이 안을 벗어나지 않는다.
         public int ImgW, ImgH;
         /// "" 도구 없음 · rect · oval · arrow · line · pen · marker · step · blur(지나간 자리를 흐리게 칠하는 펜)
@@ -54,6 +55,11 @@ namespace Bakkum
         public int UndoCount
         {
             get { return undo.Count; }
+        }
+
+        public int RedoCount
+        {
+            get { return redo.Count; }
         }
 
         public bool HasMarks
@@ -312,6 +318,8 @@ namespace Bakkum
             {
                 State = before;
                 Selected = null;
+                // 찍자마자 끌던 번호를 그만두면 그 번호도 없던 일(다음 번호가 건너뛰지 않게)
+                StepNext = CapPaint.NextNumber(State.Marks);
             }
             Drawing = null;
             before = null;
@@ -330,18 +338,34 @@ namespace Bakkum
 
         // ── 되돌리기 · 바꾸기 ──
 
+        /// 바꾸기 전 모습을 되돌리기에 쌓는다. 새로 바꾸면 '다시'는 비운다.
         void Push(CapState s)
         {
             undo.Add(s);
             if (undo.Count > MostUndo) undo.RemoveAt(0);
+            redo.Clear();
         }
 
         public bool Undo()
         {
             if (drag != Drag.None) Cancel();
             if (undo.Count == 0) return false;
+            redo.Add(State);
             State = undo[undo.Count - 1];
             undo.RemoveAt(undo.Count - 1);
+            Selected = null;
+            StepNext = CapPaint.NextNumber(State.Marks);
+            return true;
+        }
+
+        /// 되돌린 것을 다시(Ctrl+Shift+Z · Ctrl+Y)
+        public bool Redo()
+        {
+            if (drag != Drag.None) Cancel();
+            if (redo.Count == 0) return false;
+            undo.Add(State);
+            State = redo[redo.Count - 1];
+            redo.RemoveAt(redo.Count - 1);
             Selected = null;
             StepNext = CapPaint.NextNumber(State.Marks);
             return true;
@@ -410,7 +434,58 @@ namespace Bakkum
             foreach (var h in CaptureEditor.Handles(Selected)) dc.DrawEllipse(Brushes.White, knob, h, 5 * px, 5 * px);
         }
 
+        /// 다 그린 표시의 그림을 기억해 둔다(마우스가 움직일 때마다 판 전체를 다시 그리므로, 특히 흐리게 칠한 자국의 모양을
+        /// 다시 셈하지 않게). 표시가 옮겨지거나 바뀌면 열쇠 글이 달라져 새로 만든다.
+        sealed class Cached
+        {
+            public string Key;
+            public Drawing Drawing;
+        }
+
+        readonly Dictionary<CapMark, Cached> cache = new Dictionary<CapMark, Cached>();
+        /// 시험용: 표시 그림을 새로 만든 횟수
+        internal int BuildsForTest;
+
+        static string KeyOf(CapMark m)
+        {
+            int n = m.Points == null ? 0 : m.Points.Count;
+            Point a = n > 0 ? m.Points[0] : new Point(), b = n > 0 ? m.Points[n - 1] : new Point();
+            return string.Join("|", new object[] { m.Kind, m.X1, m.Y1, m.X2, m.Y2, m.Size, m.Rgb, m.Fill, m.Style, m.Number, m.Text, m.Bold, n, a.X, a.Y, b.X, b.Y });
+        }
+
         void PaintMark(DrawingContext dc, CapMark m, Func<string, ImageSource> blurred)
+        {
+            if (m == Drawing)
+            {
+                PaintMarkNow(dc, m, blurred);
+                return;
+            }
+            Cached c;
+            string key = KeyOf(m);
+            if (!cache.TryGetValue(m, out c) || c.Key != key)
+            {
+                if (cache.Count > State.Marks.Count * 2 + 16) Prune();
+                var g = new DrawingGroup();
+                using (var gc = g.Open()) PaintMarkNow(gc, m, blurred);
+                g.Freeze();
+                c = new Cached { Key = key, Drawing = g };
+                cache[m] = c;
+                BuildsForTest++;
+            }
+            dc.DrawDrawing(c.Drawing);
+        }
+
+        /// 지금 표시에 없는 것은 기억에서 뺀다(되돌리기로 바뀐 표시들)
+        void Prune()
+        {
+            var keep = new HashSet<CapMark>(State.Marks);
+            foreach (var m in new List<CapMark>(cache.Keys))
+            {
+                if (!keep.Contains(m)) cache.Remove(m);
+            }
+        }
+
+        void PaintMarkNow(DrawingContext dc, CapMark m, Func<string, ImageSource> blurred)
         {
             if (!IsBlurPen(m))
             {
