@@ -103,6 +103,31 @@ namespace Bakkum
                     ed.Close();
                 }
 
+                // ── 결과 창: AI 도구의 자리와 결과 창 ──
+                var aiSrc = CapGradient(300, 200);
+                var aiEd = CaptureEditor.ForTest(new CaptureResult { Image = aiSrc, Region = new Box(50, 60, 300, 200), Title = "시험 화면", Time = new DateTime(2026, 12, 1, 12, 0, 0), Mode = "smart", Scale = 1.5 });
+                try
+                {
+                    var more = aiEd.MoreItems();
+                    string top = string.Join(",", more.TakeWhile(x => x != null).Select(x => x.Text));
+                    Check("결과 창 더 보기: 맨 위 묶음에 글자 뽑기·개인정보 찾기·배경 지우기·화질 개선이 있다(받은 모델이 없으면 지우기 줄은 없다)", top == "글자 뽑기,개인정보 찾아 가리기,배경 지우기,화질 개선"
+                        && more.Any(x => x != null && x.Text == "바꿈 메뉴로 보내기") && !more.Any(x => x != null && x.Text.StartsWith("받은 AI 모델 지우기")), top);
+                    int before = CaptureStore.Count;
+                    var made = CapGradient(600, 400);
+                    var opened2 = aiEd.ShowAiResult(made, "화질 개선 2배", "2배로 키웠어요");
+                    CaptureStore.WaitIdle(15000);
+                    Check("AI 도구의 결과: 새 결과 창에 열고(원래 창은 그대로) 캡처 목록에도 남긴다", opened2 != null && opened2 != aiEd && opened2.PictureSizeForTest.Width == 600 && opened2.TitleForTest == "시험 화면 · 화질 개선 2배"
+                        && ReadPlain(opened2.StatusForTest) == "2배로 키웠어요" && aiEd.PictureSizeForTest.Width == 300 && !opened2.Dirty && CaptureStore.Count == before + 1 && ReadPlain(aiEd.StatusForTest).StartsWith("화질 개선 2배 그림을 새 창에"),
+                        opened2 == null ? "없음" : opened2.TitleForTest + " · " + opened2.PictureSizeForTest.Width + " · 목록 " + CaptureStore.Count);
+                    if (opened2 != null) opened2.Close();
+                    Check("AI 도구: 걸리는 시간 어림과 조사", CaptureEditor.SecondsText(2) == "몇 초" && CaptureEditor.SecondsText(35) == "30초" && CaptureEditor.SecondsText(84) == "1분" && CaptureEditor.SecondsText(150) == "1분 넘게"
+                        && CaptureEditor.Object("화질 개선") == "화질 개선을" && CaptureEditor.Object("배경 지우기") == "배경 지우기를", CaptureEditor.SecondsText(35) + " " + CaptureEditor.SecondsText(84));
+                }
+                finally
+                {
+                    aiEd.Close();
+                }
+
                 // ── 고르기 화면: 고른 곳을 그대로 녹화로 ──
                 var desk = CaptureUi.DemoDesk();
                 Box? where = null, screen = null;

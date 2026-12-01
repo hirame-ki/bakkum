@@ -17,6 +17,9 @@
 #   screen for a few seconds; it saves pictures of its windows as capture_*.png in -Dir. The real screen is only measured, never saved).
 #   capturewheel (scrolling capture driven by real mouse-wheel input on a small test window: it takes the mouse pointer for
 #   about four seconds, so run it only when nobody is using the PC. Not in the default set).
+#   captureai (the capture AI tools, background removal and upscaling: the math and the download-and-verify path run with
+#   no files; the real models run only when -Dir\capture_ai\ holds isnet-general-use.onnx and realesr-general-x4v3.pth,
+#   on pictures drawn on the spot. No internet. Not in the default set).
 # - net is the AI connection test (/selftest-net): OpenRouter and ChatGPT sign-in, refresh and sign-out,
 #   and Claude Code, against fake servers on this PC (tools\mock_ai.py, tools\mock_claude.py).
 #   Nothing goes to the internet. Needs Python 3 with the cryptography package (pip install cryptography).
