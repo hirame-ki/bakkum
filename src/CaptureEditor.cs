@@ -33,10 +33,10 @@ namespace Bakkum
         /// 빨강 · 주황 · 노랑 · 초록 · 파랑 · 보라 · 검정 · 흰색
         internal static readonly uint[] Palette = { 0xF03E3E, 0xFD7E14, 0xFAB005, 0x40C057, 0x228BE6, 0x7950F2, 0x212529, 0xFFFFFF };
         /// 굵기 다섯 단계(100% 화면 기준 픽셀). 찍은 화면 배율만큼 키운다.
-        static readonly double[] LineSizes = { 2, 3, 4, 6, 10 };
-        static readonly double[] MarkerSizes = { 10, 14, 20, 28, 40 };
+        internal static readonly double[] LineSizes = { 2, 3, 4, 6, 10 };
+        internal static readonly double[] MarkerSizes = { 10, 14, 20, 28, 40 };
         static readonly double[] TextSizes = { 12, 16, 20, 28, 40 };
-        static readonly double[] StepSizes = { 18, 22, 28, 36, 48 };
+        internal static readonly double[] StepSizes = { 18, 22, 28, 36, 48 };
         static readonly double[] Zooms = { 0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8 };
         const double StageMargin = 24;
 
@@ -443,14 +443,15 @@ namespace Bakkum
             imgW = source.PixelWidth;
             imgH = source.PixelHeight;
             markScale = Math.Max(1, Math.Min(3, r.Scale > 0 ? r.Scale : 1));
-            state = new CapState();
+            // 고정한 그림에서 넘어온 표시는 고칠 수 있는 그대로 받는다
+            state = r.Marks != null ? r.Marks.Copy() : new CapState();
             undo.Clear();
             redo.Clear();
             changes = savedAt = 0;
             selected = hover = drawing = null;
             nudgeMark = null;
             lastSaved = null;
-            stepNext = 1;
+            stepNext = CapPaint.NextNumber(state.Marks);
             if (tool == "crop") tool = toolBeforeCrop;
             picture.Source = source;
             metaText.Text = Theme.Keep(Meta(r));
@@ -1262,14 +1263,14 @@ namespace Bakkum
         // ── 손잡이 ──
 
         /// 네모류: 0 왼위 1 위 2 오위 3 오른 4 오아래 5 아래 6 왼아래 7 왼. 두 점: 0 시작 1 끝.
-        static List<Point> Handles(CapMark m)
+        internal static List<Point> Handles(CapMark m)
         {
             if (m.TwoPoint) return new List<Point> { new Point(m.X1, m.Y1), new Point(m.X2, m.Y2) };
             if (!m.Boxed) return new List<Point>();
             return RectHandles(m.Area);
         }
 
-        static List<Point> RectHandles(Rect r)
+        internal static List<Point> RectHandles(Rect r)
         {
             double cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
             return new List<Point>

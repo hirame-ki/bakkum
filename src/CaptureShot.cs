@@ -148,6 +148,7 @@ namespace Bakkum
         [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorProc proc, IntPtr data);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfoEx info);
         [DllImport("user32.dll")] static extern bool GetCursorPos(out PointXY p);
+        [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
         [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
         [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
@@ -363,6 +364,8 @@ namespace Bakkum
             {
                 if (hide != null && hide.Contains(h)) continue;
                 if (!Shown(h, true)) continue;
+                // 캡처에서 뺀 창(고정한 그림의 도구 막대·스크롤 캡처 막대 등)은 찍힌 그림에 없으니 창으로도 잡지 않는다
+                if (HiddenFromCapture(h)) continue;
                 Edges e;
                 if (DwmGetWindowAttribute(h, 9, out e, Marshal.SizeOf(typeof(Edges))) != 0 && !GetWindowRect(h, out e)) continue;
                 var real = new Box(e.Left, e.Top, e.Right - e.Left, e.Bottom - e.Top);
@@ -389,6 +392,13 @@ namespace Bakkum
                 if (w.Desktop && w.Kids.Count == 0) continue;
                 desk.Windows.Add(w);
             }
+        }
+
+        /// 캡처에서 빼 둔 창인지(WDA_EXCLUDEFROMCAPTURE)
+        internal static bool HiddenFromCapture(IntPtr h)
+        {
+            uint a;
+            return GetWindowDisplayAffinity(h, out a) && a == 0x11;
         }
 
         /// 보이는 창인지: 숨김·최소화·감춤(다른 가상 데스크톱 등)·클릭이 지나가는 투명 막·완전히 투명한 창은 뺀다
