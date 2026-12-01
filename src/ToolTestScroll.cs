@@ -704,6 +704,183 @@ namespace Bakkum
             }
         }
 
+        /// 화면 왼쪽 위에 띄울 스크롤 시험 창(테두리 없음, 맨 위). 줄마다 글이 다르고 색 띠가 섞여 있다.
+        /// 창 높이 380·내용 높이 2400(창 좌표)이라 배율 125%·150%·175%에서 끝 자리가 정수 픽셀이다.
+        static Window ScrollTestWindow(bool withBar, bool activate, out ScrollViewer host)
+        {
+            host = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = withBar ? ScrollBarVisibility.Visible : ScrollBarVisibility.Hidden,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Background = Brushes.White,
+                Focusable = false
+            };
+            var stack = new StackPanel { Margin = new Thickness(18, 10, 18, 10) };
+            for (int i = 1; i <= 90; i++)
+            {
+                if (i % 9 == 0) stack.Children.Add(new Border { Height = 34, Margin = new Thickness(0, 6, 0, 6), CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Color.FromRgb((byte)(40 + i * 2), (byte)(200 - i * 2), (byte)(120 + i))) });
+                stack.Children.Add(new TextBlock
+                {
+                    Text = i + "번째 줄 · 가정통신문 " + (i * 37 % 100) + "호 · 스크롤 캡처 시험 " + new string((char)('가' + i * 28 % 300), 3),
+                    FontSize = 13 + i % 4,
+                    Margin = new Thickness(0, 3, 0, 3),
+                    FontFamily = Theme.Font,
+                    Foreground = Theme.Ink
+                });
+            }
+            host.Content = new Grid { Height = 2400, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Top, Children = { stack } };
+            stack.VerticalAlignment = VerticalAlignment.Top;
+            var area = SystemParameters.WorkArea;
+            var w = new Window
+            {
+                WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false,
+                ShowActivated = activate,
+                Topmost = true,
+                Width = 440,
+                Height = 380,
+                Left = area.Left + 24,
+                Top = area.Top + 24,
+                Content = host,
+                UseLayoutRounding = true,
+                SnapsToDevicePixels = true,
+                Title = "스크롤 캡처 시험 · " + AppInfo.Name
+            };
+            TextOptions.SetTextFormattingMode(w, TextFormattingMode.Display);
+            w.Show();
+            return w;
+        }
+
+        /// 시험 창의 스크롤되는 곳이 화면에서 차지하는 자리(실제 픽셀)
+        static Box ScrollTestRegion(ScrollViewer host)
+        {
+            Point tl = host.PointToScreen(new Point(0, 0)), br = host.PointToScreen(new Point(host.ActualWidth, host.ActualHeight));
+            return new Box((int)Math.Round(tl.X), (int)Math.Round(tl.Y), (int)Math.Round(br.X - tl.X), (int)Math.Round(br.Y - tl.Y));
+        }
+
+        /// 이어 붙인 그림이 화면과 같은지: 세 군데로 되돌아가 화면을 다시 읽어 그 자리와 견준다(오른쪽 skip 픽셀은 빼고). 같은 픽셀의 몫을 돌려준다.
+        static double ScrollAgree(ScrollViewer view, Box region, double scale, double max, Bgra img, int skip)
+        {
+            long same = 0, total = 0;
+            foreach (double part in new[] { 0.0, 0.48, 1.0 })
+            {
+                double off = Math.Floor(max * part / 4) * 4;
+                view.ScrollToVerticalOffset(off);
+                PumpUi(260);
+                var f = CaptureDesk.GrabFrame(region);
+                int top = (int)Math.Round(off * scale);
+                for (int y = 0; y < f.H && top + y < img.H; y++)
+                {
+                    for (int x = 0; x < f.W - skip; x++)
+                    {
+                        long i = ((long)(top + y) * img.W + x) * 4;
+                        int v = f.Px[y * f.W + x];
+                        total++;
+                        if (img.P[i] == (byte)v && img.P[i + 1] == (byte)(v >> 8) && img.P[i + 2] == (byte)(v >> 16)) same++;
+                    }
+                }
+            }
+            return total == 0 ? 0 : (double)same / total;
+        }
+
+        /// 바꿈이 실제로 쓰는 길(CaptureScrollUi.Start: 테두리·막대·화면 읽기·이어 붙이기·결과 넘기기)을 진짜 화면에서 끝까지 돌린다.
+        /// auto가 아니면 휠을 보내지 않고 시험 창을 직접 내린다(직접 내리며 찍기). auto면 진짜 휠 입력을 보낸다(마우스 포인터가 시험 창으로 간다).
+        static void ScrollRealRun(bool auto)
+        {
+            var st = AppSettings.Current;
+            bool auto0 = st.CaptureScrollAuto;
+            Window w = null;
+            string name = auto ? "진짜 휠 입력으로 스크롤 캡처" : "진짜 화면에서 직접 내리며 찍기";
+            try
+            {
+                ScrollViewer host;
+                w = ScrollTestWindow(true, auto, out host);
+                if (auto) w.Activate();
+                PumpUi(600);
+                Box region = ScrollTestRegion(host);
+                double scale = region.Height / host.ActualHeight, max = host.ScrollableHeight;
+                var desk = CaptureDesk.Grab(false, null);
+                Point cursor0 = CaptureDesk.CursorNow();
+                st.CaptureScrollAuto = auto;
+                CaptureResult got = null;
+                bool ended = false;
+                var clock = Stopwatch.StartNew();
+                CaptureScrollUi.Start(desk, region, delegate (CaptureResult r)
+                {
+                    got = r;
+                    ended = true;
+                });
+                bool active = CaptureScrollUi.Active;
+                long strayedAt = -1;
+                if (auto)
+                {
+                    // 다른 것이 마우스를 찍는 곳 밖으로 옮기면 바꿈은 쉬면서 기다린다(그렇게 만든 것이다). 4초 넘게 쉬면 이 시험은 그만둔다.
+                    Pump(delegate
+                    {
+                        if (ended) return true;
+                        if (!CaptureScrollUi.PausedForTest) strayedAt = -1;
+                        else if (strayedAt < 0) strayedAt = clock.ElapsedMilliseconds;
+                        else if (clock.ElapsedMilliseconds - strayedAt > 4000) return true;
+                        return false;
+                    }, 60000);
+                    if (!ended && strayedAt >= 0)
+                    {
+                        Check(name + ": 마우스 포인터가 찍는 곳에 머문다(다른 것이 마우스를 옮기면 끝까지 볼 수 없다. PC를 쓰지 않을 때 다시 돌린다)", false,
+                            "쉬기 전까지 내려간 자리 " + host.VerticalOffset.ToString("0.#") + "/" + max.ToString("0.#") + " · 포인터 " + CaptureDesk.CursorNow());
+                        return;
+                    }
+                }
+                else
+                {
+                    // 0.6초 뒤부터 0.2초마다 120(창 좌표)씩 내리고, 끝에 닿아 화면이 멈추면 [끝내기]
+                    PumpUi(700);
+                    var view = host;
+                    while (view.VerticalOffset < max - 0.5 && clock.ElapsedMilliseconds < 30000)
+                    {
+                        view.ScrollToVerticalOffset(Math.Min(max, view.VerticalOffset + 120));
+                        PumpUi(200);
+                    }
+                    PumpUi(400);
+                    CaptureScrollUi.StopNow();
+                    Pump(delegate { return ended; }, 20000);
+                }
+                long took = clock.ElapsedMilliseconds;
+                Point cursor1 = CaptureDesk.CursorNow();
+                int wantH = region.Height + (int)Math.Round(max * scale);
+                bool whole = ended && got != null && got.Mode == "scroll" && got.Image.PixelWidth == region.Width && got.Image.PixelHeight == wantH && got.Region == region;
+                Check(name + ": 끝까지 찍어 한 장으로 넘겨준다(배율 " + Math.Round(scale * 100) + "%)", active && whole && !CaptureScrollUi.Active,
+                    (got == null ? (ended ? "그림 없음" : "안 끝남") : got.Image.PixelWidth + "×" + got.Image.PixelHeight) + " (바란 높이 " + wantH + ") · " + took + "ms");
+                if (auto)
+                {
+                    Check(name + ": 창이 정말 끝까지 내려갔고, 마우스 포인터를 처음 자리로 돌려놓는다", Math.Abs(host.VerticalOffset - max) < 0.5 && Math.Abs(cursor1.X - cursor0.X) <= 2 && Math.Abs(cursor1.Y - cursor0.Y) <= 2,
+                        "내린 자리 " + host.VerticalOffset.ToString("0.#") + "/" + max.ToString("0.#") + " · 포인터 " + cursor0 + " → " + cursor1);
+                }
+                if (!whole) return;
+                int barW = (int)Math.Ceiling(SystemParameters.VerticalScrollBarWidth * scale) + 2;
+                double share = ScrollAgree(host, region, scale, max, Bgra.From(got.Image), barW);
+                Check(name + ": 이어 붙인 그림이 그 자리의 화면과 픽셀까지 같다(테두리·막대가 찍히지 않았다)", share > 0.9995, "같은 픽셀 " + share.ToString("0.00000"));
+            }
+            catch (Exception ex)
+            {
+                Check(name, false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                CaptureScrollUi.Cancel();
+                st.CaptureScrollAuto = auto0;
+                if (w != null) w.Close();
+                PumpUi(150);
+            }
+        }
+
+        /// capturewheel 묶음: 진짜 휠 입력으로 스크롤 캡처를 끝까지(마우스 포인터를 몇 초 가져간다)
+        static void CaptureWheelTests()
+        {
+            Cli.Print("[화면 캡처: 진짜 휠 입력으로 스크롤 캡처]");
+            ScrollRealRun(true);
+        }
+
         /// 진짜 화면에 스크롤되는 시험 창을 몇 초 띄워(포커스는 건드리지 않는다) 진짜 화면 읽기로 내려 가며 찍어 본다.
         /// 휠은 보내지 않고 시험 창의 스크롤 자리를 직접 옮긴다(작업자의 마우스와 다른 창을 건드리지 않는다). 그림은 남기지 않는다.
         static void CapScrollOnScreenChecks()
@@ -713,49 +890,10 @@ namespace Bakkum
                 Window w = null;
                 try
                 {
-                    var host = new ScrollViewer
-                    {
-                        VerticalScrollBarVisibility = withBar ? ScrollBarVisibility.Visible : ScrollBarVisibility.Hidden,
-                        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                        Background = Brushes.White,
-                        Focusable = false
-                    };
-                    var stack = new StackPanel { Margin = new Thickness(18, 10, 18, 10) };
-                    for (int i = 1; i <= 70; i++)
-                    {
-                        if (i % 9 == 0) stack.Children.Add(new Border { Height = 34, Margin = new Thickness(0, 6, 0, 6), CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Color.FromRgb((byte)(40 + i * 3), (byte)(200 - i * 2), (byte)(120 + i))) });
-                        stack.Children.Add(new TextBlock
-                        {
-                            Text = i + "번째 줄 · 가정통신문 " + (i * 37 % 100) + "호 · 스크롤 캡처 시험 " + new string((char)('가' + i * 28 % 300), 3),
-                            FontSize = 13 + i % 4,
-                            Margin = new Thickness(0, 3, 0, 3),
-                            FontFamily = Theme.Font,
-                            Foreground = Theme.Ink
-                        });
-                    }
-                    host.Content = stack;
-                    var area = SystemParameters.WorkArea;
-                    w = new Window
-                    {
-                        WindowStyle = WindowStyle.None,
-                        ResizeMode = ResizeMode.NoResize,
-                        ShowInTaskbar = false,
-                        ShowActivated = false,
-                        Topmost = true,
-                        Width = 440,
-                        Height = 380,
-                        Left = area.Left + 24,
-                        Top = area.Top + 24,
-                        Content = host,
-                        UseLayoutRounding = true,
-                        SnapsToDevicePixels = true,
-                        Title = "스크롤 캡처 시험 · " + AppInfo.Name
-                    };
-                    TextOptions.SetTextFormattingMode(w, TextFormattingMode.Display);
-                    w.Show();
+                    ScrollViewer host;
+                    w = ScrollTestWindow(withBar, false, out host);
                     PumpUi(500);
-                    Point tl = host.PointToScreen(new Point(0, 0)), br = host.PointToScreen(new Point(host.ActualWidth, host.ActualHeight));
-                    var region = new Box((int)Math.Round(tl.X), (int)Math.Round(tl.Y), (int)Math.Round(br.X - tl.X), (int)Math.Round(br.Y - tl.Y));
+                    Box region = ScrollTestRegion(host);
                     double scale = region.Height / host.ActualHeight;
                     // 휠 한 칸에 40(창 좌표)씩: 배율 125%·150%·175%에서 모두 정수 픽셀이다. 끝도 그 배수에서 멈춘다.
                     const int step = 40;
@@ -783,26 +921,7 @@ namespace Bakkum
                     if (img.H != wantH) continue;
                     // 세 군데로 되돌아가 화면을 다시 읽어, 이어 붙인 그림의 그 자리와 견준다(막대가 있으면 막대 줄은 빼고)
                     int barW = withBar ? (int)Math.Ceiling(SystemParameters.VerticalScrollBarWidth * scale) + 2 : 0;
-                    long same = 0, total = 0;
-                    foreach (double part in new[] { 0.0, 0.48, 1.0 })
-                    {
-                        double off = Math.Floor(max * part / step) * step;
-                        view.ScrollToVerticalOffset(off);
-                        PumpUi(260);
-                        var f = CaptureDesk.GrabFrame(region);
-                        int top = (int)Math.Round(off * scale);
-                        for (int y = 0; y < f.H; y++)
-                        {
-                            for (int x = 0; x < f.W - barW; x++)
-                            {
-                                long i = ((long)(top + y) * img.W + x) * 4;
-                                int v = f.Px[y * f.W + x];
-                                total++;
-                                if (img.P[i] == (byte)v && img.P[i + 1] == (byte)(v >> 8) && img.P[i + 2] == (byte)(v >> 16)) same++;
-                            }
-                        }
-                    }
-                    double share = total == 0 ? 0 : (double)same / total;
+                    double share = ScrollAgree(view, region, scale, max, img, barW);
                     Check(name + ": 이어 붙인 그림이 그 자리의 화면과 픽셀까지 같다", share > 0.9995, "같은 픽셀 " + share.ToString("0.00000"));
                     if (withBar)
                     {
@@ -827,6 +946,7 @@ namespace Bakkum
                     PumpUi(120);
                 }
             }
+            ScrollRealRun(false);
         }
 
         /// 진짜 브라우저가 그린 긴 쪽(붙어 있는 머리말, 떠 있는 단추, 글·표·색 상자)

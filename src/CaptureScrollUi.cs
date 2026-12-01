@@ -330,6 +330,12 @@ namespace Bakkum
             });
         }
 
+        /// 마우스가 찍는 곳 밖에 있어서 내리기를 쉬는 중인지(시험이 본다)
+        internal static bool PausedForTest
+        {
+            get { return run != null && run.Paused; }
+        }
+
         // ── 그림 확인 ──
 
         /// state: auto(저절로 내리는 중) · manual(직접 내리는 중) · busy(이어 붙이는 중)
