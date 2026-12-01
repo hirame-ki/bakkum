@@ -80,6 +80,16 @@ namespace Bakkum
             return Path.Combine(Folder, id + ".png");
         }
 
+        /// 목록 그림으로 쓸 곳: 아주 긴 그림(스크롤 캡처)은 통째로 줄이면 가는 띠가 되므로 위쪽만(가로의 1.6배 높이까지) 쓴다
+        internal static BitmapSource ThumbSource(BitmapSource img)
+        {
+            int w = img.PixelWidth, h = img.PixelHeight, keep = (int)Math.Max(1, w * 1.6);
+            if (keep >= h) return img;
+            var top = new CroppedBitmap(img, new Int32Rect(0, 0, w, keep));
+            top.Freeze();
+            return top;
+        }
+
         internal static string ThumbPath(string id)
         {
             return Path.Combine(Folder, id + ".thumb.jpg");
@@ -236,7 +246,7 @@ namespace Bakkum
             lock (gate)
             {
                 BitmapSource p;
-                if (pending.TryGetValue(item.Id, out p)) return Imaging.Fit(p, ThumbSide);
+                if (pending.TryGetValue(item.Id, out p)) return Imaging.Fit(ThumbSource(p), ThumbSide);
             }
             if (!SafeId(item.Id)) return null;
             string t = ThumbPath(item.Id);
@@ -524,7 +534,7 @@ namespace Bakkum
                 Directory.CreateDirectory(Folder);
                 byte[] png = PhotoRender.Encode(img, "png", 0);
                 File.WriteAllBytes(ImagePath(item.Id), png);
-                File.WriteAllBytes(ThumbPath(item.Id), Imaging.Jpeg(Imaging.Fit(img, ThumbSide), 85));
+                File.WriteAllBytes(ThumbPath(item.Id), Imaging.Jpeg(Imaging.Fit(ThumbSource(img), ThumbSide), 85));
                 lock (gate)
                 {
                     item.Bytes = png.Length;

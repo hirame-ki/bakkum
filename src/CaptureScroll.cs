@@ -112,6 +112,8 @@ namespace Bakkum
         public bool Animated;
         /// 가장자리의 가는 줄(스크롤 막대)만 바뀌었다
         public bool EdgeOnly;
+        /// 같은 자리에서 화면만 다시 그려졌다(흐릿하게 먼저 그리고 또렷하게 고치는 프로그램). 기준 장을 새로 그려진 것으로 바꿨다.
+        public bool Redrawn;
         /// 어느 길로 찾았는지(시험이 본다): f 예상 걸음이 꼭 맞음 · r 줄 지문 · c 묶음 지문 · g 빈 곳 짐작 · w 화면 전체
         public string Path = "";
     }
@@ -433,6 +435,39 @@ namespace Bakkum
             return true;
         }
 
+        /// 두 장이 같은 자리를 보고 있는지(픽셀은 조금 달라도): 8×8 픽셀 덩어리의 평균 밝기가 거의 같은 덩어리가 95% 넘으면 같은 자리다.
+        /// 내용이 움직였으면 글이 있던 덩어리의 밝기가 달라진다.
+        public static bool SamePlace(ScrollFrame a, ScrollFrame b)
+        {
+            const int side = 8, tol = 10 * 3 * side * side;
+            int W = a.W, H = a.H, alike = 0, all = 0;
+            int[] pa = a.Px, pb = b.Px;
+            for (int y0 = 0; y0 + side <= H; y0 += side)
+            {
+                for (int x0 = 0; x0 + side <= W; x0 += side)
+                {
+                    int ra = 0, ga = 0, ba = 0, rb = 0, gb = 0, bb = 0;
+                    for (int y = y0; y < y0 + side; y++)
+                    {
+                        int at = y * W + x0;
+                        for (int x = 0; x < side; x++)
+                        {
+                            int va = pa[at + x], vb = pb[at + x];
+                            ra += (va >> 16) & 255;
+                            ga += (va >> 8) & 255;
+                            ba += va & 255;
+                            rb += (vb >> 16) & 255;
+                            gb += (vb >> 8) & 255;
+                            bb += vb & 255;
+                        }
+                    }
+                    all++;
+                    if (Math.Abs(ra - rb) + Math.Abs(ga - gb) + Math.Abs(ba - bb) <= tol) alike++;
+                }
+            }
+            return all > 0 && alike * 100 >= all * 95;
+        }
+
         /// 제자리에서 달라진 픽셀이 모두 왼쪽이나 오른쪽 끝의 가는 세로 줄 안에 있는지(스크롤 막대의 손잡이)
         static bool NarrowEdge(ScrollFrame a, ScrollFrame b, bool[] rowSame, int y0, int y1)
         {
@@ -554,6 +589,15 @@ namespace Bakkum
         public ScrollMove Track(ScrollFrame f, int predict, int lean, bool key)
         {
             var m = ScrollMatch.Analyze(refFrame, f, predict, lean);
+            if (m.Kind == "lost" && ScrollMatch.SamePlace(refFrame, f))
+            {
+                // 내용은 그 자리인데 픽셀이 조금 달라졌다: 새로 그려진 것을 기준으로 삼는다(이 자리의 장을 아직 판에 옮기지 않았으면 그것도 바꾼다)
+                refFrame = f;
+                if (queue.Count > 0 && queue[queue.Count - 1].Pos == refPos) queue[queue.Count - 1].F = f;
+                m.Kind = "same";
+                m.Redrawn = true;
+                return m;
+            }
             if (m.Kind != "moved") return m;
             refPos += m.Dy;
             refFrame = f;
@@ -908,6 +952,8 @@ namespace Bakkum
         /// 화면이 이만큼 그대로면 멈춘 것으로 본다 · 휠을 보내고 이만큼 안 움직이면 못 움직인 것으로 본다 ·
         /// 계속 바뀌는 화면(움직이는 그림)은 이만큼 기다리다 그냥 본다 · 길을 잃고 이만큼 지나면 끝낸다
         public const int SettleMs = 90, NoMoveMs = 550, ForceMs = 1600, LostMs = 1600;
+        /// 놓친 뒤 이만큼 기다렸다가 되올린다(내리자마자 흐릿하게 그렸다가 또렷하게 고치는 프로그램은 곧 맞는다)
+        public const int RecoverMs = 350;
         /// 한 번에 보내는 휠 칸 수의 끝
         public const int MaxNotch = 6;
         /// 빈 곳을 짐작으로 잇달아 지나가는 걸음 수의 끝(끝에 닿았는데 창의 다른 곳이 움직일 때 끝없이 가지 않게)
@@ -1007,6 +1053,19 @@ namespace Bakkum
                 Finish("lost");
                 return;
             }
+            if (lostSince >= 0 && !recovering && pending && sent > 1 && now - lostSince >= RecoverMs)
+            {
+                // 한 번에 너무 많이 내려가서 놓쳤다: 그만큼 되올리고 칸 수를 줄여 다시 간다
+                LogForTest.Add("back");
+                recovering = true;
+                wheel(-sent);
+                cap = Math.Max(1, sent - 1);
+                notches = 1;
+                wheelAt = now;
+                movedSinceWheel = false;
+                movedDy = 0;
+                return;
+            }
             if (settled) lastSettled = now;
             else if (now - lastSettled < ForceMs) return;
             if (last != tracked)
@@ -1029,18 +1088,6 @@ namespace Bakkum
                 {
                     LogForTest.Add("lost");
                     if (lostSince < 0) lostSince = now;
-                    if (!recovering && pending && sent > 1)
-                    {
-                        // 한 번에 너무 많이 내려갔다: 그만큼 되올리고 칸 수를 줄여 다시 간다
-                        LogForTest.Add("back");
-                        recovering = true;
-                        wheel(-sent);
-                        cap = Math.Max(1, sent - 1);
-                        notches = 1;
-                        wheelAt = now;
-                        movedSinceWheel = false;
-                        movedDy = 0;
-                    }
                     return;
                 }
                 else lostSince = -1;

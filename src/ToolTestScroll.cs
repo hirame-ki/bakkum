@@ -31,6 +31,9 @@ namespace Bakkum
             public int Header, Footer;
             public bool Bar, Button, Hover, Frozen, Smooth, Accel, Gif;
             public int HoverY = -1, Step = 100, Wheels, GifTick;
+            /// 내린 뒤 이만큼의 화면 읽기 동안은 글이 조금 다르게 그려진다(흐릿하게 먼저 그리고 고치는 프로그램 흉내)
+            public int BlurShots;
+            int blurLeft;
             uint seed;
             /// 표의 줄마다 글이 다른지(아니면 30픽셀마다 똑같은 줄이 되풀이된다)
             readonly bool variedTable;
@@ -121,6 +124,7 @@ namespace Bakkum
             {
                 Wheels++;
                 if (Frozen) return;
+                blurLeft = BlurShots;
                 int d = Accel ? n * Math.Abs(n) * Step : n * Step;
                 int to = Math.Max(0, Math.Min(MaxScroll, (Smooth ? Target : Scroll) + d));
                 if (Smooth) Target = to;
@@ -175,7 +179,16 @@ namespace Bakkum
                     Scroll += go;
                 }
                 if (Gif) GifTick++;
-                return Render();
+                var f = Render();
+                if (blurLeft > 0)
+                {
+                    blurLeft--;
+                    for (int i = 0; i < f.Px.Length; i++)
+                    {
+                        if (f.Px[i] != White) f.Px[i] ^= 0x00010101;
+                    }
+                }
+                return f;
             }
 
             ScrollFrame Render()
@@ -432,6 +445,31 @@ namespace Bakkum
             bool prefix = img != null && img.H >= 3000 && img.H < 6000 && ScrollDiff(img, gapBlind.Expected(0, img.H - 600), 480) == null;
             Check("스크롤 캡처: 움직임을 알 길이 없는 긴 빈 곳에서는 거기까지만 찍고 끝낸다(찍은 데까지는 정확하다)", run.Why == "end" && prefix, run.Why + " · 높이 " + (img == null ? 0 : img.H));
 
+            // 내리자마자는 흐릿하게 그리고 조금 뒤 또렷하게 고치는 프로그램
+            var blurry = new FakeScroll(480, 600, 4000, 26, 0, 0) { BlurShots = 5 };
+            run = ScrollAuto(blurry);
+            ScrollDrive(run, null, 240000);
+            diff = ScrollDiff(run.Done ? run.Stitch.Finish() : null, blurry.Expected(0, blurry.MaxScroll), 480);
+            Check("스크롤 캡처: 내리자마자 흐릿하게 그렸다가 고치는 창은 또렷해진 화면으로 잇는다(되올리지 않는다)", run.Why == "end" && diff == null && !run.LogForTest.Contains("back") && run.LogForTest.Contains("lost"), run.Why + " · " + (diff == null ? "같음" : diff + ScrollLog(run)));
+            // 같은 자리에서 픽셀만 조금 달라진 화면
+            var redraw = new FakeScroll(480, 600, 4000, 27, 0, 0);
+            redraw.Scroll = redraw.Target = 500;
+            var r0 = redraw.Shot();
+            var again = new int[r0.Px.Length];
+            for (int i = 0; i < again.Length; i++) again[i] = r0.Px[i] == FakeScroll.White ? r0.Px[i] : r0.Px[i] ^ 0x00020202;
+            var st2 = new ScrollStitch(r0);
+            var redrawn = st2.Track(new ScrollFrame(480, 600, again), 0, true);
+            redraw.Move(150);
+            var after = redraw.Shot();
+            for (int i = 0; i < after.Px.Length; i++)
+            {
+                if (after.Px[i] != FakeScroll.White) after.Px[i] ^= 0x00020202;
+            }
+            var next = st2.Track(after, 0, true);
+            Check("스크롤 캡처: 같은 자리에서 화면만 다시 그려지면 길을 잃지 않고, 새로 그려진 화면에서 이어 간다", redrawn.Kind == "same" && redrawn.Redrawn && next.Kind == "moved" && next.Dy == 150 && st2.Height == 750, redrawn.Kind + " " + redrawn.Redrawn + " · " + next.Kind + " " + next.Dy);
+            redraw.Move(900);
+            Check("스크롤 캡처: 멀리 건너뛴 화면은 같은 자리로 보지 않는다", !ScrollMatch.SamePlace(after, redraw.Shot()), null);
+
             // 끝에서 그림이 움직여도 끝난 줄 안다
             var gifEnd = new FakeScroll(480, 600, 3000, 17, 0, 0);
             run = new ScrollRun(delegate
@@ -644,7 +682,11 @@ namespace Bakkum
                 tall.P[i + 2] = 200;
                 tall.P[i + 3] = 255;
             }
-            var ed = CaptureEditor.ForTest(new CaptureResult { Image = tall.ToBitmap(), Region = new Box(0, 0, 900, 600), Title = "긴 문서", Time = new DateTime(2026, 12, 1, 10, 0, 0), Mode = "scroll", Scale = 1.25 });
+            var tallPic = tall.ToBitmap();
+            var thumb = CaptureStore.ThumbSource(tallPic);
+            var small = CaptureStore.ThumbSource(CapGradient(400, 300));
+            Check("캡처 목록의 그림: 아주 긴 그림은 위쪽만 쓴다(통째로 줄이면 가는 띠가 된다)", thumb.PixelWidth == 900 && thumb.PixelHeight == 1440 && small.PixelWidth == 400 && small.PixelHeight == 300, thumb.PixelWidth + "×" + thumb.PixelHeight);
+            var ed = CaptureEditor.ForTest(new CaptureResult { Image = tallPic, Region = new Box(0, 0, 900, 600), Title = "긴 문서", Time = new DateTime(2026, 12, 1, 10, 0, 0), Mode = "scroll", Scale = 1.25 });
             try
             {
                 CapShowAway(ed);
