@@ -81,11 +81,15 @@ namespace Bakkum
         string note = "";
         /// 스크롤 캡처로 넘길 곳(넘길 때만)
         Box? scrollTo;
+        Box? recordTo;
+        Box recordScreen;
         readonly string defaultHow;
 
         public Action<CaptureResult> Done;
         /// 스크롤 캡처로 넘어간다(고른 곳, 실제 픽셀). 이때 Done은 부르지 않는다.
         public Action<Box> Scroll;
+        /// 고른 곳을 그대로 녹화하러 간다(고른 곳, 그 곳이 놓인 모니터). 둘 다 실제 픽셀.
+        public Action<Box, Box> Record;
 
         public CaptureSession(CaptureDesk desk, string mode, bool preview) : this(desk, mode, preview, "")
         {
@@ -351,6 +355,10 @@ namespace Bakkum
             read.Content = BarGlyphText("letter", "글자");
             read.Click += delegate { Finish("text"); };
             row.Children.Add(read);
+            var record = BarButton("녹화", "Quiet", "이 곳을 그대로 영상으로 녹화해요. 소리는 다음 창에서 골라요 (R)");
+            record.Content = BarGlyphText("record", "녹화");
+            record.Click += delegate { BeginRecord(); };
+            row.Children.Add(record);
             var copy = BarButton("복사", "Quiet", "복사만 하고 닫아요 (Ctrl+C)");
             copy.Content = BarGlyphText("copy", "복사");
             copy.Click += delegate { Finish("copy"); };
@@ -371,7 +379,7 @@ namespace Bakkum
             help.Margin = new Thickness(2, 2, 0, 0);
             stack.Children.Add(help);
             adjustBar = Wrap(stack);
-            adjustBar.MaxWidth = 930;
+            adjustBar.MaxWidth = 1020;
         }
 
         /// 크기 칸: Enter나 다른 곳을 누르면 그 크기로, Esc면 되돌린다
@@ -863,6 +871,10 @@ namespace Bakkum
                     if (ctrl) handled = false;
                     else Finish("text");
                     break;
+                case System.Windows.Input.Key.R:
+                    if (ctrl) handled = false;
+                    else BeginRecord();
+                    break;
                 case System.Windows.Input.Key.L: ChooseLast(); break;
                 case System.Windows.Input.Key.Tab: NextMode(shift ? -1 : 1); break;
                 default: handled = false; break;
@@ -1108,6 +1120,41 @@ namespace Bakkum
             End(null);
         }
 
+        /// 녹화할 수 있는 가장 작은 변(실제 픽셀). 이보다 작으면 영상으로 만들기 어렵다.
+        internal const int RecordSmallest = 64;
+
+        /// 고른 곳(없으면 마우스 아래 인식한 자리)을 그대로 화면 녹화로 넘긴다
+        void BeginRecord()
+        {
+            if (finished || sel.Pressed) return;
+            Rect? c = sel.Chosen;
+            if (c == null)
+            {
+                var h = sel.Hover;
+                if (h != null) c = ToRect(h.Value.Real);
+            }
+            if (c == null) return;
+            Box r = Box.Intersect(CaptureSelect.ToBox(c.Value), desk.Bounds);
+            // 녹화는 모니터 하나 안에서 한다
+            Box screen = desk.ScreenAt(new Point(r.X + r.Width / 2, r.Y + r.Height / 2)).Real;
+            r = Box.Intersect(r, screen);
+            if (r.Width < RecordSmallest || r.Height < RecordSmallest)
+            {
+                ShowNote("녹화하기에는 너무 작아요");
+                return;
+            }
+            if (RecordUi.Active)
+            {
+                ShowNote("이미 녹화하고 있어요");
+                return;
+            }
+            // 그림 확인·자동 시험처럼 받는 쪽이 없으면 아무 일도 하지 않는다
+            if (Record == null) return;
+            recordTo = r;
+            recordScreen = screen;
+            End(null);
+        }
+
         void Finish(string how)
         {
             if (finished || sel.Pressed) return;
@@ -1169,6 +1216,12 @@ namespace Bakkum
             {
                 var go = Scroll;
                 if (go != null) go(scrollTo.Value);
+                return;
+            }
+            if (recordTo != null)
+            {
+                var go = Record;
+                if (go != null) go(recordTo.Value, recordScreen);
                 return;
             }
             var h = Done;
