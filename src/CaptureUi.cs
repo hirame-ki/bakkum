@@ -185,6 +185,19 @@ namespace Bakkum
                         else if (from != null) from.Reveal();
                     });
                 };
+                session.Record = delegate (Box where, Box monitor)
+                {
+                    // 고르기 화면은 닫혔다. 캡처는 끝났고, 여기서부터는 화면 녹화가 맡는다.
+                    session = null;
+                    busy = false;
+                    RecordUi.StartAt(where, monitor, delegate (bool started)
+                    {
+                        if (from == null) return;
+                        // [새 캡처]로 숨겼던 결과 창: 녹화를 시작했으면 찍히지 않게 작업 표시줄로 내려 두고, 그만뒀으면 다시 보인다
+                        if (started) from.RevealMinimized();
+                        else from.Reveal();
+                    });
+                };
                 session.Show();
             }
             catch (Exception ex)
@@ -341,6 +354,20 @@ namespace Bakkum
             }
             Log.Write("캡처 복사 실패: 클립보드를 열지 못함");
             return false;
+        }
+
+        /// 시험에서만: 바꿈 메뉴를 여는 대신 파일 목록을 받을 곳
+        internal static Action<List<string>> MenuSink;
+
+        /// 저장해 둔 캡처 파일들로 바꿈 메뉴를 연다(마우스 자리에). 결과는 메뉴가 늘 하던 대로 그 파일들 옆(캡처 폴더)에 생긴다.
+        internal static void SendToMenu(List<string> files)
+        {
+            if (MenuSink != null)
+            {
+                MenuSink(files);
+                return;
+            }
+            App.ShowMenuForFiles(files);
         }
 
         /// 시험에서만: 진짜 클립보드 대신 글자를 받을 곳(시험이 사용자의 클립보드를 덮어쓰지 않게)

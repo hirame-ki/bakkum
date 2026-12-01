@@ -62,6 +62,7 @@ namespace Bakkum
                 CapScrollChecks();
                 CapScrollUiChecks();
                 CapPinChecks();
+                CapBundleChecks();
                 CapSettingsChecks();
                 CapRealScreenChecks();
                 CapOverlayOnScreenChecks();
@@ -1543,7 +1544,7 @@ namespace Bakkum
                 var selectHead = w.HeadButtonsForTest();
                 string selectNames = string.Join(",", selectHead.Select(CapButtonText));
                 var del = selectHead.FirstOrDefault(b => CapButtonText(b) == "지우기");
-                Check("[선택]을 누르면 고르기 단추로 바뀌고, 고른 것이 없으면 [지우기]·[저장]은 쉰다", selectNames == "모두 고르기,지우기,끝내기,저장" && del != null && !del.IsEnabled && !selectHead[3].IsEnabled && CapHits(w, selectHead[0]) && CapHits(w, selectHead[2]), selectNames);
+                Check("[선택]을 누르면 고르기 단추로 바뀌고, 고른 것이 없으면 [지우기]·[저장]은 쉰다", selectNames == "모두 고르기,지우기,끝내기,바꿈 메뉴로,저장" && del != null && !del.IsEnabled && !selectHead[3].IsEnabled && !selectHead[4].IsEnabled && CapHits(w, selectHead[0]) && CapHits(w, selectHead[2]), selectNames);
                 string first = CaptureStore.List()[0].Id;
                 w.CtrlClickForTest(first);
                 del = w.HeadButtonsForTest().First(b => CapButtonText(b) == "지우기");

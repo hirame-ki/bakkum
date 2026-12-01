@@ -302,6 +302,12 @@ namespace Bakkum
         /// failed: 저장하지 못한 장 수. last: 마지막으로 저장한 파일.
         public static int SaveAll(IList<CaptureItem> list, string dir, out int failed, out string last)
         {
+            return SaveAll(list, dir, out failed, out last, null);
+        }
+
+        /// saved: 저장한 파일들을 찍은 차례(오래된 것부터)로 받을 곳
+        public static int SaveAll(IList<CaptureItem> list, string dir, out int failed, out string last, List<string> saved)
+        {
             failed = 0;
             last = null;
             int ok = 0;
@@ -328,6 +334,7 @@ namespace Bakkum
                         File.WriteAllBytes(path, CaptureUi.Encode(img, "png"));
                     }
                     last = path;
+                    if (saved != null) saved.Add(path);
                     ok++;
                 }
                 catch (Exception ex)
@@ -1006,11 +1013,15 @@ namespace Bakkum
                 del.IsEnabled = chosen.Count > 0;
                 actions.Children.Add(del);
                 actions.Children.Add(HeadButton("끝내기", "Quiet", null, delegate { SetSelecting(false); }));
+                var send = HeadButton("바꿈 메뉴로", "Quiet", "export", delegate { SendMany(Chosen()); });
+                send.ToolTip = "고른 캡처를 캡처 폴더에 그림 파일로 저장하고 바꿈 메뉴를 열어요. [PDF로]·[형식 바꾸기]에서 한 파일(PDF·PPT·워드)로 묶거나 [AI로] 보낼 수 있어요.";
+                send.IsEnabled = chosen.Count > 0;
+                actions.Children.Add(send);
                 var save = HeadButton("저장", "Line", "save", delegate { SaveMany(Chosen()); });
                 save.IsEnabled = chosen.Count > 0;
                 actions.Children.Add(save);
                 countText.Text = n + "장 중 " + chosen.Count + "장 골랐어요";
-                hintText.Text = Theme.Keep("누르면 고르고, 다시 누르면 풀어요 · Ctrl+A 모두 고르기 · Delete 지우기 · Esc 끝내기");
+                hintText.Text = Theme.Keep("누르면 고르고, 다시 누르면 풀어요 · [바꿈 메뉴로]는 여러 장을 PDF·PPT·워드 한 파일로 · Ctrl+A 모두 고르기 · Delete 지우기 · Esc 끝내기");
             }
             else
             {
@@ -1300,6 +1311,7 @@ namespace Bakkum
                     if (img != null) CapturePin.Show(img, CaptureStore.ToResult(it, img).Time, it.Title);
                 } },
                 new CapMenuItem { Text = "다른 이름으로 저장", Glyph = "save", Run = delegate { SaveOne(it); } },
+                new CapMenuItem { Text = "바꿈 메뉴로 보내기", Glyph = "export", Run = delegate { SendMany(selecting && chosen.Contains(it.Id) ? Chosen() : new List<CaptureItem> { it }); } },
                 null,
                 new CapMenuItem { Text = selecting && chosen.Contains(it.Id) ? "고르기 풀기" : "고르기", Glyph = "check", Run = delegate
                 {
@@ -1377,6 +1389,45 @@ namespace Bakkum
             }
             else App.Notify("캡처 목록", "저장하지 못했어요. 다른 폴더를 골라 주세요.", true);
             if (selecting && ok > 0) SetSelecting(false);
+        }
+
+        /// 고른 캡처를 캡처 폴더에 그림 파일로 저장하고(찍은 차례대로) 그 파일들로 바꿈 메뉴를 연다.
+        /// 여러 장을 PDF·PPT·워드 한 파일로 묶는 일, AI로 보내는 일은 메뉴가 늘 하던 대로 한다(AI로 보내기 전 확인 창도 그대로).
+        internal void SendMany(List<CaptureItem> list)
+        {
+            // 보기용 창(예시 그림)에는 보낼 파일이 없다
+            if (list.Count == 0 || !live) return;
+            string dir;
+            try
+            {
+                dir = CaptureUi.Folder();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("캡처 폴더 만들기 실패: " + ex.GetType().Name);
+                App.Notify("캡처 목록", "캡처 폴더에 저장하지 못했어요. 설정에서 저장 폴더를 확인해 주세요.", true);
+                return;
+            }
+            var saved = new List<string>();
+            int fail = 0;
+            string last = null;
+            Mouse.OverrideCursor = Cursors.Wait;
+            try
+            {
+                CaptureStore.SaveAll(list, dir, out fail, out last, saved);
+            }
+            finally
+            {
+                Mouse.OverrideCursor = null;
+            }
+            if (saved.Count == 0)
+            {
+                App.Notify("캡처 목록", "캡처 폴더에 저장하지 못했어요. 설정에서 저장 폴더를 확인해 주세요.", true);
+                return;
+            }
+            if (fail > 0) App.Notify("캡처 목록", fail + "장은 파일을 찾지 못해 빼고 보냈어요.", true);
+            if (selecting) SetSelecting(false);
+            CaptureUi.SendToMenu(saved);
         }
 
         void DeleteChosen()

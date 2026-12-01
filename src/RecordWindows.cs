@@ -57,11 +57,17 @@ namespace Bakkum
         static StackPanel Choices(string area, string sound, string cam, Action<string> setArea, Action<string> setSound, Action<string> setCam, bool severalScreens, bool hasCam)
         {
             var stack = new StackPanel();
-            var first = Prompts.Caption("어디를 녹화할까요?");
-            first.Margin = new Thickness(0, 0, 0, 6);
-            stack.Children.Add(first);
-            stack.Children.Add(Prompts.Chips(Paper, new[] { "full", "area" }, new[] { "전체 화면", "영역 고르기" }, area, setArea));
-            stack.Children.Add(Prompts.Caption("소리"));
+            // area가 없으면 녹화할 곳은 이미 정해졌다(화면 캡처에서 고른 곳)
+            if (area != null)
+            {
+                var first = Prompts.Caption("어디를 녹화할까요?");
+                first.Margin = new Thickness(0, 0, 0, 6);
+                stack.Children.Add(first);
+                stack.Children.Add(Prompts.Chips(Paper, new[] { "full", "area" }, new[] { "전체 화면", "영역 고르기" }, area, setArea));
+            }
+            var soundCaption = Prompts.Caption("소리");
+            if (area == null) soundCaption.Margin = new Thickness(0, 0, 0, 6);
+            stack.Children.Add(soundCaption);
             stack.Children.Add(Prompts.Chips(Paper, new[] { "none", "mic", "computer", "both" }, new[] { "소리 없음", "마이크", "컴퓨터 소리", "둘 다" }, sound, setSound));
             if (hasCam)
             {
@@ -128,6 +134,60 @@ namespace Bakkum
                 busy = false;
                 App.Notify("화면 녹화", ex.Message, true);
             }
+        }
+
+        /// 화면 캡처에서 고른 곳(box, 실제 픽셀)을 그대로 녹화한다. monitor: 그 곳이 놓인 모니터(실제 픽셀).
+        /// 소리·웹캠만 묻고 3·2·1 뒤에 시작한다. done(시작했는지): 그만두었거나 시작하지 못했으면 false.
+        public static void StartAt(Box box, Box monitor, Action<bool> done)
+        {
+            if (busy)
+            {
+                App.Notify("화면 녹화", "이미 녹화하고 있어요. 화면 위 작은 막대에서 끝낼 수 있어요.", false);
+                if (done != null) done(false);
+                return;
+            }
+            var settings = AppSettings.Current;
+            string sound = Known(settings.RecordSound, "none", "mic", "computer", "both");
+            string cam = Known(settings.RecordCam, "none", "cam");
+            bool hasCam = CamGrabber.Exists();
+            if (!hasCam) cam = "none";
+            var panel = Choices(null, sound, cam, null, v => sound = v, v => cam = v, false, hasCam);
+            if (Dialog.Ask(null, Paper, "record", "고른 곳을 녹화할까요?", "가로 " + box.Width + " × 세로 " + box.Height + " 픽셀", panel, "취소", "녹화 시작") != 1)
+            {
+                if (done != null) done(false);
+                return;
+            }
+            settings.RecordSound = sound;
+            if (hasCam) settings.RecordCam = cam;
+            settings.SaveQuietly();
+            busy = true;
+            try
+            {
+                Rect place = PlaceOf(monitor);
+                Arm(box, place, PartFor(monitor, place, box), sound, cam);
+                if (done != null) done(busy);
+            }
+            catch (UserFacingException ex)
+            {
+                busy = false;
+                App.Notify("화면 녹화", ex.Message, true);
+                if (done != null) done(false);
+            }
+        }
+
+        /// 그 모니터의 범위(WPF 창 좌표)
+        static Rect PlaceOf(Box monitor)
+        {
+            var b = System.Windows.Forms.Screen.FromRectangle(monitor).Bounds;
+            double s = MenuWindow.DpiScale();
+            return new Rect(b.Left / s, b.Top / s, b.Width / s, b.Height / s);
+        }
+
+        /// 모니터(실제 픽셀 real, 창 좌표 place) 안의 실제 픽셀 영역 box → 창 좌표(녹화 테두리·막대를 놓을 자리)
+        internal static Rect PartFor(Box real, Rect place, Box box)
+        {
+            double kx = place.Width / Math.Max(1, real.Width), ky = place.Height / Math.Max(1, real.Height);
+            return new Rect(place.X + (box.X - real.X) * kx, place.Y + (box.Y - real.Y) * ky, box.Width * kx, box.Height * ky);
         }
 
         /// 화면 전체를 1로 본 비율 → 그 모니터의 실제 픽셀 영역

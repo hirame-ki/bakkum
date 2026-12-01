@@ -618,7 +618,7 @@ namespace Bakkum
                 Height = double.NaN,
                 Padding = new Thickness(6, 7, 6, 6),
                 MinWidth = 58,
-                ToolTip = "더 보기: 글자 뽑기 · 개인정보 찾아 가리기 · 화면에 고정 · 바로 저장 · 인쇄 · 테두리 · 저장 크기 · 캡처 목록 · 설정",
+                ToolTip = "더 보기: 글자 뽑기 · 개인정보 찾아 가리기 · 화면에 고정 · 바로 저장 · 인쇄 · 바꿈 메뉴로 보내기 · 테두리 · 저장 크기 · 캡처 목록 · 설정",
                 VerticalAlignment = VerticalAlignment.Top
             };
             more.Content = TabFace("more", "더 보기", more);
@@ -2531,6 +2531,7 @@ namespace Bakkum
                     case Key.P: Print(); break;
                     case Key.T: Pin(); break;
                     case Key.E: ReadText(); break;
+                    case Key.M: SendOut(); break;
                     case Key.H: CaptureHistoryWindow.Open(); break;
                     case Key.D0:
                     case Key.NumPad0: Fit(); break;
@@ -2656,6 +2657,7 @@ namespace Bakkum
                     catch (Exception ex) { Log.Write("캡처 폴더 열기 실패: " + ex.GetType().Name); }
                 } },
                 new CapMenuItem { Text = "인쇄", Glyph = "print", Key = "Ctrl+P", Run = Print },
+                new CapMenuItem { Text = "바꿈 메뉴로 보내기", Glyph = "export", Key = "Ctrl+M", Run = SendOut },
                 null
             };
             string[] frames = { "none", "line", "shadow" };
@@ -2979,6 +2981,38 @@ namespace Bakkum
                 Log.Write("캡처 바로 저장 실패: " + ex.GetType().Name);
                 SetStatus(ex is UserFacingException ? ex.Message : "캡처 폴더에 저장하지 못했어요. 설정에서 저장 폴더를 확인해 주세요.", false);
             }
+        }
+
+        /// 손질한 그림을 캡처 폴더에 저장하고 그 파일로 바꿈 메뉴를 연다(PDF로·형식 바꾸기·용량 줄이기·AI로 …)
+        void SendOut()
+        {
+            EndText(true);
+            var img = Output();
+            if (img == null) return;
+            string path;
+            try
+            {
+                path = CaptureUi.SaveToFolder(img, shot.Time);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("캡처 메뉴로 보내기 저장 실패: " + ex.GetType().Name);
+                SetStatus(ex is UserFacingException ? ex.Message : "캡처 폴더에 저장하지 못했어요. 설정에서 저장 폴더를 확인해 주세요.", false);
+                return;
+            }
+            Saved(path);
+            SetStatus("저장하고 바꿈 메뉴를 열었어요 · " + Path.GetFileName(path), true);
+            CaptureUi.SendToMenu(new List<string> { path });
+        }
+
+        /// 녹화를 시작했을 때: 숨겨 둔 창을 찍히지 않게 작업 표시줄로 내려 둔다
+        internal void RevealMinimized()
+        {
+            if (IsVisible) return;
+            WindowState = WindowState.Minimized;
+            ShowActivated = false;
+            Show();
+            ShowActivated = true;
         }
 
         void Saved(string path)
