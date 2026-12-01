@@ -347,6 +347,10 @@ namespace Bakkum
             pin.Content = BarGlyphText("pin", "고정");
             pin.Click += delegate { Finish("pin"); };
             row.Children.Add(pin);
+            var read = BarButton("글자", "Quiet", "이 곳의 글자를 읽어 복사해요. 그림은 복사하지 않아요 (T)");
+            read.Content = BarGlyphText("letter", "글자");
+            read.Click += delegate { Finish("text"); };
+            row.Children.Add(read);
             var copy = BarButton("복사", "Quiet", "복사만 하고 닫아요 (Ctrl+C)");
             copy.Content = BarGlyphText("copy", "복사");
             copy.Click += delegate { Finish("copy"); };
@@ -367,7 +371,7 @@ namespace Bakkum
             help.Margin = new Thickness(2, 2, 0, 0);
             stack.Children.Add(help);
             adjustBar = Wrap(stack);
-            adjustBar.MaxWidth = 830;
+            adjustBar.MaxWidth = 930;
         }
 
         /// 크기 칸: Enter나 다른 곳을 누르면 그 크기로, Esc면 되돌린다
@@ -854,6 +858,10 @@ namespace Bakkum
                 case System.Windows.Input.Key.P:
                     if (ctrl) handled = false;
                     else Finish("pin");
+                    break;
+                case System.Windows.Input.Key.T:
+                    if (ctrl) handled = false;
+                    else Finish("text");
                     break;
                 case System.Windows.Input.Key.L: ChooseLast(); break;
                 case System.Windows.Input.Key.Tab: NextMode(shift ? -1 : 1); break;

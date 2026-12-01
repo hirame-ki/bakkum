@@ -124,6 +124,10 @@ namespace Bakkum
         readonly Dictionary<string, RadioButton> toolTabs = new Dictionary<string, RadioButton>();
         bool building, forceClose;
 
+        // ── 글자 뽑기 · 개인정보 찾기 ──
+        bool reading;
+        int readRound;
+
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
@@ -426,6 +430,9 @@ namespace Bakkum
         {
             EndText(false);
             if (drag != Drag.None) CancelDrag();
+            // 읽던 것이 있으면 버린다(다른 그림에 얹히지 않게)
+            readRound++;
+            reading = false;
             shot = r;
             source = r.Image;
             pixels = null;
@@ -611,7 +618,7 @@ namespace Bakkum
                 Height = double.NaN,
                 Padding = new Thickness(6, 7, 6, 6),
                 MinWidth = 58,
-                ToolTip = "더 보기: 바로 저장 · 인쇄 · 테두리 · 저장 크기 · 캡처 목록 · 설정",
+                ToolTip = "더 보기: 글자 뽑기 · 개인정보 찾아 가리기 · 화면에 고정 · 바로 저장 · 인쇄 · 테두리 · 저장 크기 · 캡처 목록 · 설정",
                 VerticalAlignment = VerticalAlignment.Top
             };
             more.Content = TabFace("more", "더 보기", more);
@@ -2135,6 +2142,9 @@ namespace Bakkum
                         Change(t, delegate (CapMark m) { m.Style = sv; }, delegate (Prefs p) { p.Style = sv; });
                         RebuildOptions();
                     });
+                    var find = OptionButton("개인정보 찾기", selected != null ? "Quiet" : "Line", FindPrivate);
+                    find.ToolTip = "전화번호·주민등록번호·이메일·이름·얼굴을 이 PC 안에서 찾아 가려요. 찾은 곳은 하나씩 고르고 옮기고 지울 수 있어요.";
+                    optionBar.Children.Add(find);
                     Hint("이름·전화번호처럼 꼭 숨길 것은 '칠하기'가 가장 안전해요.");
                 }
                 if (t == "spot")
@@ -2520,6 +2530,7 @@ namespace Bakkum
                     case Key.N: NewCapture("smart"); break;
                     case Key.P: Print(); break;
                     case Key.T: Pin(); break;
+                    case Key.E: ReadText(); break;
                     case Key.H: CaptureHistoryWindow.Open(); break;
                     case Key.D0:
                     case Key.NumPad0: Fit(); break;
@@ -2634,6 +2645,9 @@ namespace Bakkum
             EndText(true);
             var items = new List<CapMenuItem>
             {
+                new CapMenuItem { Text = "글자 뽑기", Glyph = "letter", Key = "Ctrl+E", Run = ReadText },
+                new CapMenuItem { Text = "개인정보 찾아 가리기", Glyph = "blur", Run = FindPrivate },
+                null,
                 new CapMenuItem { Text = "화면에 고정", Glyph = "pin", Key = "Ctrl+T", Run = Pin },
                 new CapMenuItem { Text = "캡처 폴더에 바로 저장", Glyph = "save", Key = "Ctrl+Shift+S", Run = QuickSave },
                 new CapMenuItem { Text = "캡처 폴더 열기", Glyph = "folder", Run = delegate
@@ -2697,6 +2711,186 @@ namespace Bakkum
                 SetStatus("그림을 만들지 못했어요. 그림이 너무 크면 저장 크기를 줄여 보세요.", false);
                 return null;
             }
+        }
+
+        // ── 글자 뽑기 · 개인정보 찾기 ──
+
+        /// 글자를 읽을 그림과 그 그림이 원래 그림에서 놓인 자리: 가리기까지 하고 자른 것.
+        /// 표시(화살표·네모·글자)는 얹지 않는다. 글자 위에 얹힌 표시 때문에 잘못 읽히지 않게, 그리고 가린 곳은 읽히지 않게.
+        BitmapSource ReadSource(out Int32Rect crop)
+        {
+            crop = CapPaint.CropIn(state, imgW, imgH);
+            bool blur = state.Marks.Any(m => m.Kind == CapKind.Blur);
+            BitmapSource img = CapPaint.Redact(source, state.Marks, blur ? Pixels() : null, null);
+            if (crop.Width != imgW || crop.Height != imgH)
+            {
+                var c = new CroppedBitmap(img, crop);
+                c.Freeze();
+                img = c;
+            }
+            if (!img.IsFrozen && img.CanFreeze) img.Freeze();
+            return img;
+        }
+
+        /// 그림의 글자를 읽어 복사하고 '뽑은 글자' 창에 보여 준다(윈도우 글자 인식, 인터넷을 쓰지 않는다)
+        void ReadText()
+        {
+            EndText(true);
+            if (reading) return;
+            BitmapSource img;
+            try
+            {
+                Int32Rect crop;
+                img = ReadSource(out crop);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("글자 뽑기 준비 실패: " + ex.GetType().Name);
+                SetStatus("글자를 읽지 못했어요.", false);
+                return;
+            }
+            reading = true;
+            int round = ++readRound;
+            SetStatus("글자를 읽는 중이에요…", false);
+            CaptureUi.InBackground(delegate { return CaptureRead.TextOf(CaptureRead.Lines(img)); }, "글자를 읽지 못했어요. 다시 해 주세요.", delegate (string text, string error)
+            {
+                if (round != readRound) return;
+                reading = false;
+                if (error != null)
+                {
+                    SetStatus("글자를 읽지 못했어요.", false);
+                    Dialog.Ask(this, H, "letter", "글자를 읽지 못했어요", error, null, "확인");
+                    return;
+                }
+                ShowText(text);
+            });
+        }
+
+        /// 읽은 글자를 복사하고 창에 보여 준다. 글자가 없으면 알리기만 한다. 창을 열었으면 그 창.
+        internal CaptureTextWindow ShowText(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                SetStatus("글자를 찾지 못했어요. 글자가 있는 곳만 남게 자른 뒤 다시 해 보세요.", false);
+                return null;
+            }
+            bool copied = CaptureUi.CopyText(text);
+            SetStatus(copied ? "글자 " + CaptureRead.LineCount(text) + "줄을 복사했어요 · 붙여 넣을 곳에서 Ctrl+V를 누르세요." : "글자를 읽었어요. 뽑은 글자 창에서 [복사]를 눌러 주세요.", false);
+            return forceClose ? CaptureTextWindow.Build(text, copied) : CaptureTextWindow.Open(this, text, copied);
+        }
+
+        sealed class Found
+        {
+            public List<PrivateHit> Hits = new List<PrivateHit>();
+            /// 글자나 얼굴 가운데 한쪽을 못 찾았을 때 그 까닭(둘 다 못 하면 오류로 끝낸다)
+            public string Note;
+        }
+
+        /// 전화번호·주민등록번호·이메일·이름·얼굴을 찾아 가리기 표시로 얹는다. 찾은 곳은 보통 가리기 표시라 고르고 옮기고 지울 수 있다.
+        void FindPrivate()
+        {
+            EndText(true);
+            if (reading) return;
+            if (tool == "crop") CancelCrop();
+            if (drag != Drag.None) CancelDrag();
+            BitmapSource img;
+            Int32Rect crop;
+            try
+            {
+                img = ReadSource(out crop);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("개인정보 찾기 준비 실패: " + ex.GetType().Name);
+                SetStatus("개인정보를 찾지 못했어요. 끌어서 직접 가려 주세요.", false);
+                return;
+            }
+            reading = true;
+            int round = ++readRound;
+            SetStatus("개인정보를 찾는 중이에요…", false);
+            CaptureUi.InBackground(delegate { return Search(img); }, "개인정보를 찾지 못했어요. 끌어서 직접 가려 주세요.", delegate (Found found, string error)
+            {
+                if (round != readRound) return;
+                reading = false;
+                if (error != null)
+                {
+                    SetStatus("개인정보를 찾지 못했어요. 끌어서 직접 가려 주세요.", false);
+                    Dialog.Ask(this, H, "blur", "개인정보를 찾지 못했어요", error, null, "확인");
+                    return;
+                }
+                ApplyPrivate(found.Hits, crop.X, crop.Y, found.Note);
+            });
+        }
+
+        /// 글자에서 찾고 얼굴도 찾는다. 한쪽만 되는 PC에서는 되는 쪽만 하고 까닭을 적는다.
+        static Found Search(BitmapSource img)
+        {
+            var found = new Found();
+            UserFacingException textError = null;
+            try
+            {
+                found.Hits.AddRange(CaptureRead.FindPrivate(CaptureRead.Lines(img)));
+            }
+            catch (UserFacingException ex)
+            {
+                textError = ex;
+            }
+            try
+            {
+                found.Hits.AddRange(CaptureRead.Faces(img));
+            }
+            catch (UserFacingException ex)
+            {
+                // 글자도 얼굴도 못 찾는 PC: 글자 인식을 까는 법을 알린다
+                if (textError != null) throw textError;
+                Log.Write("캡처 얼굴 찾기를 못 씀: " + ex.Message);
+                found.Note = "얼굴은 이 PC에서 찾을 수 없어요.";
+            }
+            catch (Exception ex)
+            {
+                if (textError != null) throw textError;
+                Log.Write("캡처 얼굴 찾기 실패: " + ex.GetType().Name + " 0x" + ex.HResult.ToString("X8"));
+                found.Note = "얼굴은 찾지 못했어요.";
+            }
+            if (textError != null) found.Note = "글자 인식이 없어서 얼굴만 찾았어요.";
+            return found;
+        }
+
+        /// 찾은 곳을 가리기 표시로 얹는다(한 번에 되돌릴 수 있게 한 묶음으로). dx·dy: 읽은 그림이 원래 그림에서 놓인 자리. 얹은 개수.
+        internal int ApplyPrivate(IList<PrivateHit> hits, int dx, int dy, string note)
+        {
+            if (tool != "blur") SetTool("blur");
+            var pr = prefs["blur"];
+            var bounds = new Rect(0, 0, imgW, imgH);
+            var before = state.Copy();
+            var added = new List<PrivateHit>();
+            foreach (var h in hits)
+            {
+                Rect r = Rect.Intersect(new Rect(h.Box.X + dx, h.Box.Y + dy, h.Box.Width, h.Box.Height), bounds);
+                if (r.IsEmpty) continue;
+                r = RoundRect(r);
+                if (r.Width < 2 || r.Height < 2) continue;
+                state.Marks.Add(new CapMark { Kind = CapKind.Blur, X1 = r.Left, Y1 = r.Top, X2 = r.Right, Y2 = r.Bottom, Rgb = pr.Rgb, Style = pr.Style, Size = SizeFor("blur", pr.Level) });
+                added.Add(h);
+            }
+            string tail = string.IsNullOrEmpty(note) ? "" : " " + note;
+            if (added.Count == 0)
+            {
+                SetStatus("가릴 곳을 찾지 못했어요. 숨길 곳이 있으면 끌어서 직접 가려 주세요." + tail, false);
+                return 0;
+            }
+            selected = null;
+            Commit(before);
+            RefreshShown(null);
+            RebuildOptions();
+            layer.InvalidateVisual();
+            SetStatus(CaptureRead.Summary(added) + "곳을 가렸어요 · 빠진 곳은 끌어서 더 가리고, 잘못 가린 곳은 눌러서 Delete로 지우세요." + tail, false);
+            return added.Count;
+        }
+
+        internal string StatusForTest
+        {
+            get { return statusText.Text; }
         }
 
         /// 지금 보이는 그대로(표시를 얹은 그림)를 화면 맨 위에 띄워 둔다

@@ -56,6 +56,7 @@ namespace Bakkum
                 CapStoreChecks();
                 CapMenuChecks();
                 CapEditorChecks();
+                CapReadChecks();
                 CapHistoryWindowChecks();
                 CapShownWindowChecks();
                 CapScrollChecks();
