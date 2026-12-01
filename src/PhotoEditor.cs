@@ -37,7 +37,7 @@ namespace Bakkum
         public List<PhotoSaveItem> Items = new List<PhotoSaveItem>();
     }
 
-    public class PhotoEditor : Window
+    public class PhotoEditor : Window, IHotkeyTaker
     {
         static readonly Hue H = Theme.Orange;
         static readonly uint[] Colors = { 0x22252F, 0xFFFFFF, 0xE5483B, 0xFF8A1F, 0xFFC928, 0x27B37D, 0x2F7BF0, 0x8B5CF6, 0xEC4899 };
@@ -1329,6 +1329,29 @@ namespace Bakkum
         }
 
         // ── 키보드 ──
+
+        /// 전역 단축키(화면 캡처·확대)가 이 창의 Ctrl 키와 겹칠 때: 이 창이 앞에 있으면 이 창의 일이 먼저(OnKey와 같은 일)
+        bool IHotkeyTaker.TakeKey(Key key, ModifierKeys mods)
+        {
+            if ((mods & ModifierKeys.Control) == 0 || (mods & ModifierKeys.Alt) != 0) return false;
+            if (key == Key.S)
+            {
+                Save();
+                return true;
+            }
+            if (Keyboard.FocusedElement is TextBox) return false;
+            if (key == Key.Z)
+            {
+                DoUndo();
+                return true;
+            }
+            if (key == Key.Y)
+            {
+                DoRedo();
+                return true;
+            }
+            return false;
+        }
 
         void OnKey(object s, KeyEventArgs e)
         {

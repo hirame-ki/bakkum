@@ -20,7 +20,7 @@ using Box = System.Drawing.Rectangle;
 
 namespace Bakkum
 {
-    sealed class CapturePin : Window
+    sealed class CapturePin : Window, IHotkeyTaker
     {
         /// 그림 둘레의 그림자 자리와 테두리 굵기(창 좌표).
         /// 16은 배율 100·125·150·175·200%에서 모두 정수 픽셀이라, 창 안의 그림이 화면 픽셀에 딱 맞게 놓인다(14였다면 125%에서 반 픽셀 밀린다).
@@ -496,6 +496,12 @@ namespace Bakkum
                 return;
             }
             SetZoom(delta > 0 ? zoom * ZoomStep : zoom / ZoomStep, at);
+        }
+
+        /// 전역 단축키가 이 창의 키와 겹칠 때(Ctrl+Shift+S 저장, Ctrl+Shift+Z 다시 등)
+        bool IHotkeyTaker.TakeKey(Key key, ModifierKeys mods)
+        {
+            return HandleKey(key, mods);
         }
 
         /// 키 하나를 처리한다(자동 시험도 이 길로 누른다). 처리했으면 true.

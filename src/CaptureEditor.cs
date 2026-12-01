@@ -26,7 +26,7 @@ using RectShape = System.Windows.Shapes.Rectangle;
 
 namespace Bakkum
 {
-    sealed class CaptureEditor : Window
+    sealed class CaptureEditor : Window, IHotkeyTaker
     {
         static readonly Hue H = Theme.Indigo;
         static readonly List<CaptureEditor> windows = new List<CaptureEditor>();
@@ -2512,6 +2512,13 @@ namespace Bakkum
             if (Keyboard.FocusedElement is TextBox) return;
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
             if (HandleKey(key, Keyboard.Modifiers)) e.Handled = true;
+        }
+
+        /// 전역 단축키가 이 창의 키와 겹칠 때(이 창이 앞에 있으면 이 창의 일이 먼저). 글자를 고치는 중에는 받지 않는다.
+        bool IHotkeyTaker.TakeKey(Key key, ModifierKeys mods)
+        {
+            if (textBox != null || Keyboard.FocusedElement is TextBox) return false;
+            return HandleKey(key, mods);
         }
 
         /// 키 하나를 처리한다(자동 시험도 이 길로 누른다). 처리했으면 true.

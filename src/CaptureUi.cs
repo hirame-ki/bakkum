@@ -75,7 +75,7 @@ namespace Bakkum
             if (mode == "zoom" || mode == "draw")
             {
                 // 캡처할 곳을 고르는 중·녹화를 준비하는 중에는 덮지 않는다
-                if (busy || (RecordUi.Active && !RecordUi.Recording))
+                if (ZoomBlocked())
                 {
                     if (from != null) from.Reveal();
                     return;
@@ -90,6 +90,8 @@ namespace Bakkum
                 later.Tick += delegate
                 {
                     later.Stop();
+                    // 기다리는 동안 캡처·녹화 준비가 시작됐거나 확대가 이미 떠 있으면 하지 않는다
+                    if (ZoomBlocked() || CaptureZoom.Active) return;
                     CaptureZoom.Start(mode);
                 };
                 later.Start();
@@ -151,6 +153,12 @@ namespace Bakkum
                 Begin(mode, from);
             };
             t.Start();
+        }
+
+        /// 화면 확대·그리기를 지금 열면 안 되는지(캡처할 곳을 고르는 중 · 녹화를 준비하는 중)
+        internal static bool ZoomBlocked()
+        {
+            return busy || (RecordUi.Active && !RecordUi.Recording);
         }
 
         static void Begin(string mode, CaptureEditor from)

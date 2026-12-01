@@ -21,7 +21,7 @@ using Shape = System.Windows.Shapes.Shape;
 
 namespace Bakkum
 {
-    public sealed partial class VideoEditor : Window
+    public sealed partial class VideoEditor : Window, IHotkeyTaker
     {
         static readonly Hue H = Theme.Teal;
         static readonly uint[] Colors = { 0xFFFFFF, 0x22252F, 0xFFD447, 0xFF8473, 0xFFAA4D, 0x52D3A0, 0x6CA8FF, 0xB596FF, 0xFF8FC2, 0xE5483B, 0x2F7BF0, 0x27B37D };
@@ -1220,6 +1220,31 @@ namespace Bakkum
         }
 
         // ── 단축키 ──
+
+        /// 전역 단축키(화면 캡처·확대)가 이 창의 Ctrl 키와 겹칠 때: 이 창이 앞에 있으면 이 창의 일이 먼저(OnKey와 같은 일)
+        bool IHotkeyTaker.TakeKey(Key key, ModifierKeys mods)
+        {
+            if (PickerOpen || Keyboard.FocusedElement is TextBox) return false;
+            if ((mods & ModifierKeys.Control) == 0 || (mods & ModifierKeys.Alt) != 0) return false;
+            bool shift = (mods & ModifierKeys.Shift) != 0;
+            switch (key)
+            {
+                case Key.Z:
+                    if (shift) DoRedo();
+                    else DoUndo();
+                    return true;
+                case Key.Y:
+                    DoRedo();
+                    return true;
+                case Key.D:
+                    Duplicate();
+                    return true;
+                case Key.B:
+                    SplitHere();
+                    return true;
+            }
+            return false;
+        }
 
         void OnKey(object s, KeyEventArgs e)
         {

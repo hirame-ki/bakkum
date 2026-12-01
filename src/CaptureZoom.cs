@@ -142,7 +142,7 @@ namespace Bakkum
         Rect view;
         /// 마우스 자리(창 좌표)
         Point mouse;
-        bool tabDown;
+
         /// pen · marker(형광펜) · blur · blur2(세게 흐리게)
         string penMode = "pen";
         uint rgb = DrawKeys.Colors[0];
@@ -182,10 +182,39 @@ namespace Bakkum
             }
             var s = AppSettings.Current;
             var sc = desk.ScreenAt(desk.Cursor);
-            current = new CaptureZoom(sc, sc.ToDip(desk.Cursor), mode, s.CaptureZoomStart, s.CaptureZoomSmooth, s.CaptureZoomSoft, false);
-            current.Show();
-            current.Activate();
-            current.Focus();
+            CaptureZoom z = null;
+            try
+            {
+                z = new CaptureZoom(sc, sc.ToDip(desk.Cursor), mode, s.CaptureZoomStart, s.CaptureZoomSmooth, s.CaptureZoomSoft, false);
+                current = z;
+                z.Show();
+                z.Activate();
+                z.Focus();
+            }
+            catch (Exception ex)
+            {
+                // 띄우다 실패해도 '떠 있음'이 남지 않게(다음 단축키가 없는 창으로 가지 않게)
+                current = null;
+                Log.Write("화면 확대 창 띄우기 실패: " + ex.GetType().Name + " " + ex.Message);
+                if (z != null)
+                {
+                    try { z.Close(); }
+                    catch (Exception) { }
+                }
+                App.Notify(mode == "draw" ? "화면에 그리기" : "화면 확대", "화면을 덮지 못했어요. 다시 해 주세요.", true);
+            }
+        }
+
+        /// 띄운 뒤 키를 받을 수 있는지(포커스). 못 얻었으면 한 번 더 앞으로 가져오고, 그래도 안 되면 한 번 눌러 달라고 알린다.
+        internal void CheckFocus(bool active, bool retried)
+        {
+            if (active || finished) return;
+            if (!retried && !preview)
+            {
+                Activate();
+                return;
+            }
+            Say("화면을 한 번 눌러 주세요 · 그래야 키가 이 화면으로 와요", 4);
         }
 
         /// 다른 단축키가 눌렸다(전역 단축키는 이 창보다 먼저 받는다)
@@ -196,15 +225,27 @@ namespace Bakkum
                 EnterDraw(true);
                 return;
             }
-            if (m == "zoom" || m == "draw")
-            {
-                Finish();
-                return;
-            }
-            // 새 캡처 키(예: Ctrl+Shift+S)를 이 창의 키로: 확대·그리기 중에는 '골라서 저장' 같은 이 창의 일이 먼저다
+            // 지금 화면을 연 키(확대 중 확대 키, 그리기 중 그리기 키)는 끝내기. 그 밖의 단축키는 이 창도 같은 조합을 쓰면
+            // 이 창의 일이 먼저다(그리기 중 Ctrl+Shift+Z = 다시, 새 캡처 키 Ctrl+Shift+S = 골라서 저장).
+            bool mine = m == "draw" || (m == "zoom" && mode == "zoom");
             ModifierKeys mods;
             Key k;
-            if (CaptureKeys.TryParseKey(CaptureKeys.TextOf(m), out mods, out k)) HandleKey(k, mods);
+            if (!mine && CaptureKeys.TryParseKey(CaptureKeys.TextOf(m), out mods, out k) && HandleKey(k, mods)) return;
+            if (m == "zoom" || m == "draw") AskFinish();
+        }
+
+        DateTime finishAskedAt = DateTime.MinValue;
+
+        /// 단축키로 끝내기: 그린 것이 있으면 한 번은 알리기만 하고, 3초 안에 한 번 더 누르면 끝낸다(그린 것이 말없이 사라지지 않게)
+        void AskFinish()
+        {
+            if (ink.HasMarks && (DateTime.Now - finishAskedAt).TotalSeconds > 3)
+            {
+                finishAskedAt = DateTime.Now;
+                Say("그린 것이 있어요 · 한 번 더 누르면 끝나요", 3);
+                return;
+            }
+            Finish();
         }
 
         public static void StopForQuit()
@@ -330,6 +371,17 @@ namespace Bakkum
                 SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x00000080);
             };
             Loaded += delegate { fadeTimer.Start(); };
+            ContentRendered += delegate
+            {
+                CheckFocus(IsActive, false);
+                var again = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+                again.Tick += delegate
+                {
+                    again.Stop();
+                    CheckFocus(IsActive, true);
+                };
+                again.Start();
+            };
             MouseMove += delegate (object s, MouseEventArgs e)
             {
                 MovedTo(e.GetPosition(this), e.LeftButton == MouseButtonState.Pressed);
@@ -337,7 +389,8 @@ namespace Bakkum
             };
             MouseLeftButtonDown += delegate (object s, MouseButtonEventArgs e)
             {
-                PressAt(e.GetPosition(this), Keyboard.Modifiers, tabDown || Keyboard.IsKeyDown(Key.Tab));
+                // Tab은 누르는 순간의 실제 키 상태로 본다(뗀 것을 놓쳐도 계속 동그라미가 되지 않게)
+                PressAt(e.GetPosition(this), Keyboard.Modifiers, Keyboard.IsKeyDown(Key.Tab));
                 if (ink.Busy || pickDragging) CaptureMouse();
                 e.Handled = true;
             };
@@ -369,7 +422,6 @@ namespace Bakkum
                 if (k == Key.Tab)
                 {
                     // Tab은 '동그라미로 그리기'에 쓴다(포커스를 옮기지 않는다)
-                    tabDown = true;
                     e.Handled = true;
                     return;
                 }
@@ -379,7 +431,6 @@ namespace Bakkum
             {
                 if (CaptureKeys.RealKey(e) == Key.Tab)
                 {
-                    tabDown = false;
                     e.Handled = true;
                 }
             };
@@ -609,6 +660,8 @@ namespace Bakkum
         internal bool HandleKey(Key k, ModifierKeys m)
         {
             bool ctrl = (m & ModifierKeys.Control) != 0, shift = (m & ModifierKeys.Shift) != 0;
+            // Alt가 섞인 조합(Ctrl+Alt+Z 같은 전역 단축키)은 이 창의 키가 아니다
+            if ((m & ModifierKeys.Alt) != 0) return false;
             if (k == Key.F1)
             {
                 hintHidden = !hintHidden;
@@ -652,9 +705,15 @@ namespace Bakkum
                 return false;
             }
             // 그리기
-            if (ctrl && k == Key.Z)
+            if (ctrl && k == Key.Z && !shift)
             {
                 if (ink.Undo()) Say("되돌렸어요");
+                stage.InvalidateVisual();
+                return true;
+            }
+            if (ctrl && (k == Key.Y || (k == Key.Z && shift)))
+            {
+                if (ink.Redo()) Say("다시 했어요");
                 stage.InvalidateVisual();
                 return true;
             }
@@ -761,9 +820,14 @@ namespace Bakkum
 
         // ── 복사·저장 ──
 
+        /// 시험용: 그림 만들기·흐리게 계산·화면 그리기에서 일부러 실패하게
+        internal static bool FailForTest;
+        bool paintFailed;
+
         /// 지금 보이는 화면 그대로(모니터 픽셀 크기, 그린 것 포함). 안내 카드·꼬리표는 들어가지 않는다.
         BitmapSource Snapshot()
         {
+            if (FailForTest) throw new OutOfMemoryException("시험");
             double k = W / view.Width;
             var dv = new DrawingVisual();
             RenderOptions.SetBitmapScalingMode(dv, soft ? BitmapScalingMode.HighQuality : BitmapScalingMode.NearestNeighbor);
@@ -782,6 +846,20 @@ namespace Bakkum
 
         /// region: 고른 곳(창 좌표). 없으면 화면 전체.
         void Output(string what, Rect? region)
+        {
+            try
+            {
+                OutputNow(what, region);
+            }
+            catch (Exception ex)
+            {
+                // 큰 모니터에서 메모리가 모자라는 등: 바꿈 전체가 꺼지지 않게 알리기만 한다
+                Log.Write("화면 확대 " + what + " 실패: " + ex.GetType().Name);
+                Say(what == "copy" ? "복사하지 못했어요 · 다시 해 주세요" : "저장하지 못했어요 · 다시 해 주세요", 3);
+            }
+        }
+
+        void OutputNow(string what, Rect? region)
         {
             BitmapSource img = Snapshot();
             if (region != null)
@@ -820,13 +898,25 @@ namespace Bakkum
         {
             ImageSource s;
             if (blurred.TryGetValue(style ?? "", out s)) return s;
-            var b = Bgra.From(screen.Image);
-            int radius = style == "blur2" ? Math.Max(16, W / 60) : Math.Max(6, W / 200);
-            PhotoRender.BlurRegion(b, 0, 0, W, H, radius, false);
-            var bmp = b.ToBitmap();
-            bmp.Freeze();
-            blurred[style ?? ""] = bmp;
-            return bmp;
+            try
+            {
+                if (FailForTest) throw new OutOfMemoryException("시험");
+                var b = Bgra.From(screen.Image);
+                int radius = style == "blur2" ? Math.Max(16, W / 60) : Math.Max(6, W / 200);
+                PhotoRender.BlurRegion(b, 0, 0, W, H, radius, false);
+                var bmp = b.ToBitmap();
+                bmp.Freeze();
+                s = bmp;
+            }
+            catch (Exception ex)
+            {
+                // 흐린 화면을 못 만들면 그 자국은 회색으로 칠한다(그래도 원래 내용은 가린다)
+                Log.Write("화면에 그리기 흐리게 실패: " + ex.GetType().Name);
+                Say("흐리게 칠하지 못해서 회색으로 가렸어요", 3);
+                s = null;
+            }
+            blurred[style ?? ""] = s;
+            return s;
         }
 
         // ── 안내 ──
@@ -891,6 +981,27 @@ namespace Bakkum
 
         void PaintStage(DrawingContext dc)
         {
+            if (paintFailed) return;
+            try
+            {
+                PaintStageNow(dc);
+            }
+            catch (Exception ex)
+            {
+                // 그리기에서 난 예외가 바꿈 전체를 끄지 않게: 한 번 알리고, 이 창은 닫는다(얼린 화면이 멈춘 채 남지 않게)
+                paintFailed = true;
+                Log.Write("화면 확대 그리기 실패: " + ex.GetType().Name + " " + ex.Message);
+                if (!preview) Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    Finish();
+                    App.Notify("화면 확대", "화면을 그리지 못해서 끝냈어요. 다시 해 주세요.", true);
+                }));
+            }
+        }
+
+        void PaintStageNow(DrawingContext dc)
+        {
+            if (FailForTest) throw new OutOfMemoryException("시험");
             double k = K;
             dc.PushClip(new RectangleGeometry(new Rect(0, 0, winW, winH)));
             dc.PushTransform(new MatrixTransform(k, 0, 0, k, -view.X * k, -view.Y * k));
@@ -1011,6 +1122,28 @@ namespace Bakkum
         internal BitmapSource SnapshotForTest()
         {
             return Snapshot();
+        }
+
+        /// 화면 그리기를 창 없이 한 번(OnRender와 같은 길)
+        internal void PaintForTest()
+        {
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen()) PaintStage(dc);
+        }
+
+        internal bool PaintFailedForTest
+        {
+            get { return paintFailed; }
+        }
+
+        internal ImageSource BlurredForTest(string style)
+        {
+            return Blurred(style);
+        }
+
+        internal void OutputForTest(string what)
+        {
+            Output(what, null);
         }
 
         internal BitmapSource LastOutputForTest;

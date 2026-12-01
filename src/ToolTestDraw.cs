@@ -31,6 +31,8 @@ namespace Bakkum
                 ZoomWindowChecks();
                 ZoomDrawChecks();
                 ZoomSettingChecks();
+                HotkeyTakerChecks();
+                ZoomReviewChecks();
                 DrawPictures();
             }
             finally
@@ -39,6 +41,9 @@ namespace Bakkum
                 st.CaptureKeys = null;
                 CaptureZoom.CopyHookForTest = null;
                 CaptureZoom.MoveCursorHookForTest = null;
+                CaptureZoom.FailForTest = false;
+                CaptureKeys.ActiveForTest = null;
+                CaptureKeys.StartHookForTest = null;
                 CapturePin.CopyHookForTest = null;
                 CapturePin.ScreenForTest = null;
                 CapturePin.CloseAll();
@@ -786,8 +791,9 @@ namespace Bakkum
                 Check("화면에 그리기: 확대에서 들어왔으면 오른쪽 클릭으로 확대로 돌아간다(그린 것은 지운다)", z.ModeForTest == "zoom" && !z.InkForTest.HasMarks && !z.FinishedForTest, z.ModeForTest);
                 z.PressAt(new Point(640, 360), NoMods, false);
                 z.ReleaseAt(new Point(640, 360));
-                z.FromHotkey("zoom");
-                Check("화면에 그리기: 떠 있을 때 단축키를 다시 누르면 끝낸다", z.FinishedForTest, null);
+                z.FromHotkey("draw");
+                z.FromHotkey("draw");
+                Check("화면에 그리기: 떠 있을 때 그리기 단축키를 다시 누르면 끝낸다(그린 것이 있으면 두 번)", z.FinishedForTest, null);
             }
             catch (Exception ex)
             {
@@ -864,6 +870,152 @@ namespace Bakkum
                 w.Close();
             }
             Check("메뉴·알림 영역: 시작 방식에 화면 확대·화면에 그리기", CaptureUi.LabelOf("zoom") == "화면 확대" && CaptureUi.LabelOf("draw") == "화면에 그리기" && CaptureKeys.Modes.SequenceEqual(CaptureUi.StartIds) && CaptureUi.StartLabels.Length == CaptureUi.StartIds.Length, null);
+        }
+
+        /// 바꿈 창이 앞에 있을 때 그 창이 쓰는 조합의 전역 단축키는 그 창의 일로(캡처·확대를 켜지 않는다)
+        static void HotkeyTakerChecks()
+        {
+            var st = AppSettings.Current;
+            var fired = new List<string>();
+            CaptureKeys.StartHookForTest = delegate (string mode) { fired.Add(mode); };
+            st.CaptureFolder = P("draw_saved");
+            st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+S" }, { "zoom", "Ctrl+Shift+Z" }, { "draw", "Ctrl+Shift+D" } };
+            var ed = CaptureEditor.ForTest(new CaptureResult { Image = PinPattern(300, 200), Region = new Box(0, 0, 300, 200), Title = "시험", Time = new DateTime(2026, 12, 2, 10, 0, 0), Mode = "smart", Scale = 1 });
+            try
+            {
+                CaptureKeys.ActiveForTest = delegate { return ed; };
+                CaptureKeys.Fire("smart");
+                bool saved = ed.LastSavedForTest != null && File.Exists(ed.LastSavedForTest);
+                CaptureKeys.Fire("zoom");
+                bool redoTaken = fired.Count == 0;
+                CaptureKeys.Fire("draw");
+                Check("결과 창이 앞에 있으면 Ctrl+Shift+S는 그 창의 '바로 저장', Ctrl+Shift+Z는 '다시'(캡처·확대를 켜지 않는다). 결과 창이 안 쓰는 Ctrl+Shift+D는 그대로 그리기",
+                    saved && redoTaken && fired.Count == 1 && fired[0] == "draw", string.Join(",", fired) + " · 저장 " + saved);
+                // 설정에서 키를 바꿔도 같은 원칙: 결과 창의 Ctrl+Shift+Y(다시)로 바꾸면 그 창이 받고, 결과 창이 안 쓰는 Ctrl+Alt+F9는 그대로
+                fired.Clear();
+                st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Alt+F9" }, { "zoom", "Ctrl+Shift+Y" }, { "draw", "" } };
+                CaptureKeys.Fire("zoom");
+                CaptureKeys.Fire("smart");
+                Check("단축키를 다른 키로 바꿔도 앞의 바꿈 창이 쓰는 조합이면 그 창이 받는다", fired.Count == 1 && fired[0] == "smart", string.Join(",", fired));
+            }
+            finally
+            {
+                ed.Close();
+            }
+
+            // 고정한 그림이 앞에 있을 때: Ctrl+Shift+S = 그 그림 저장, Ctrl+Shift+D는 그대로
+            fired.Clear();
+            st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+S" }, { "zoom", "Ctrl+Shift+Z" }, { "draw", "Ctrl+Shift+D" } };
+            CapturePin.ScreenForTest = new Rect(-21000, -21000, 4000, 4000);
+            var p = CapturePin.ForTest(PinPattern(200, 100), new DateTime(2026, 12, 2, 10, 1, 0), "", new Rect(-20000, -20000, 200, 100), 1);
+            try
+            {
+                p.Show();
+                PumpUi(80);
+                CaptureKeys.ActiveForTest = delegate { return p; };
+                CaptureKeys.Fire("smart");
+                CaptureKeys.Fire("draw");
+                CaptureKeys.ActiveForTest = delegate { return null; };
+                CaptureKeys.Fire("zoom");
+                Check("고정한 그림이 앞에 있으면 Ctrl+Shift+S는 그 그림 저장, 쓰지 않는 조합·바꿈 창이 앞에 없을 때는 그대로 캡처·확대", p.LastSavedForTest != null && fired.Count == 2 && fired[0] == "draw" && fired[1] == "zoom", string.Join(",", fired));
+            }
+            finally
+            {
+                CaptureKeys.ActiveForTest = null;
+                CapturePin.CloseAll();
+                CapturePin.ScreenForTest = null;
+            }
+            Check("영상 편집·사진 손질도 겹치는 단축키를 받는 창이다", typeof(IHotkeyTaker).IsAssignableFrom(typeof(VideoEditor)) && typeof(IHotkeyTaker).IsAssignableFrom(typeof(PhotoEditor)) && typeof(IHotkeyTaker).IsAssignableFrom(typeof(CaptureEditor)), null);
+
+            // 저절로 붙은 처음 키가 선점돼 못 걸렸으면 알림 없이 설정 줄 아래 경고만(직접 고른 키는 알림)
+            st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+S" } };
+            var failedNow = new Dictionary<string, string> { { "smart", "Ctrl+Shift+S" }, { "zoom", "Ctrl+Shift+Z" }, { "draw", "Ctrl+Shift+D" } };
+            var tell = CaptureKeys.ToTell(failedNow);
+            st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+S" }, { "zoom", "Ctrl+Shift+Z" } };
+            var tell2 = CaptureKeys.ToTell(failedNow);
+            Check("못 건 키 알림: 저절로 붙은 화면 확대·그리기 키는 알리지 않고, 설정에 있는 키만 알린다", tell.Count == 1 && tell[0].Key == "smart" && tell2.Count == 2 && !CaptureKeys.Chosen("draw") && CaptureKeys.Chosen("zoom"),
+                string.Join(",", tell.Select(x => x.Key)) + " / " + string.Join(",", tell2.Select(x => x.Key)));
+            st.CaptureKeys = null;
+        }
+
+        /// 화면 확대·그리기 검토 반영: 그린 것을 지키는 끝내기, 다시, 포커스, 실패해도 꺼지지 않기
+        static void ZoomReviewChecks()
+        {
+            var st = AppSettings.Current;
+            st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+S" }, { "zoom", "Ctrl+Shift+Z" }, { "draw", "Ctrl+Shift+D" } };
+            var sc = ZoomScreen(new System.Drawing.Rectangle(0, 0, 1920, 1080), 1.5);
+            var z = CaptureZoom.ForTest(sc, new Point(640, 360), "zoom", 2, false);
+            try
+            {
+                z.PressAt(new Point(100, 100), NoMods, false);
+                z.MovedTo(new Point(200, 150), true);
+                z.ReleaseAt(new Point(200, 150));
+                z.PressAt(new Point(300, 100), NoMods, false);
+                z.MovedTo(new Point(400, 150), true);
+                z.ReleaseAt(new Point(400, 150));
+                z.HandleKey(Key.Z, Ctrl);
+                bool undone = z.InkForTest.State.Marks.Count == 1;
+                // 그리기 중 확대 키(Ctrl+Shift+Z)는 '다시'
+                z.FromHotkey("zoom");
+                bool redone = z.InkForTest.State.Marks.Count == 2 && !z.FinishedForTest && z.ModeForTest == "draw";
+                z.HandleKey(Key.Z, Ctrl);
+                z.HandleKey(Key.Y, Ctrl);
+                Check("화면에 그리기: Ctrl+Shift+Z(확대 키)·Ctrl+Y는 '다시', 그린 것이 사라지지 않는다", undone && redone && z.InkForTest.State.Marks.Count == 2, z.InkForTest.State.Marks.Count + "개");
+                // 같은 그리기 키: 그린 것이 있으면 한 번은 알리기만, 두 번째에 끝낸다
+                z.FromHotkey("draw");
+                bool warned = !z.FinishedForTest && z.TagForTest.StartsWith("그린 것이 있어요", StringComparison.Ordinal);
+                z.FromHotkey("draw");
+                Check("화면에 그리기: 그린 것이 있으면 그리기 키 한 번은 '한 번 더 누르면 끝나요'만, 두 번째에 끝낸다", warned && z.FinishedForTest, z.TagForTest);
+            }
+            catch (Exception ex)
+            {
+                Check("그리기 단축키", false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                try { z.Close(); }
+                catch (InvalidOperationException) { }
+            }
+            var e = CaptureZoom.ForTest(sc, new Point(640, 360), "draw", 2, false);
+            e.FromHotkey("draw");
+            Check("화면에 그리기: 그린 것이 없으면 그리기 키로 바로 끝낸다", e.FinishedForTest, null);
+            try { e.Close(); }
+            catch (InvalidOperationException) { }
+
+            // 포커스를 못 얻었을 때: 한 번 더 앞으로, 그래도 안 되면 한 번 눌러 달라고
+            var f = CaptureZoom.ForTest(sc, new Point(640, 360), "zoom", 2, false);
+            try
+            {
+                f.CheckFocus(true, true);
+                bool quiet = f.TagForTest == "";
+                f.CheckFocus(false, true);
+                Check("화면 확대: 포커스를 못 얻으면 '화면을 한 번 눌러 주세요'를 알린다", quiet && f.TagForTest.StartsWith("화면을 한 번 눌러 주세요", StringComparison.Ordinal), f.TagForTest);
+
+                // 그림 만들기·흐리게 계산·화면 그리기가 실패해도 바꿈이 꺼지지 않는다
+                CaptureZoom.FailForTest = true;
+                f.OutputForTest("copy");
+                string copyTag = f.TagForTest;
+                var blurred = f.BlurredForTest("blur");
+                string blurTag = f.TagForTest;
+                f.PaintForTest();
+                CaptureZoom.FailForTest = false;
+                PumpUi(80);
+                Check("화면 확대: 복사·흐리게·그리기가 실패해도 예외가 밖으로 나가지 않고 알린다(그리기 실패는 창을 끝낸다)",
+                    copyTag.StartsWith("복사하지 못했어요", StringComparison.Ordinal) && blurred == null && blurTag.StartsWith("흐리게 칠하지 못해서", StringComparison.Ordinal) && f.PaintFailedForTest && f.FinishedForTest,
+                    copyTag + " / " + blurTag);
+            }
+            catch (Exception ex)
+            {
+                Check("화면 확대 실패 처리", false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                CaptureZoom.FailForTest = false;
+                try { f.Close(); }
+                catch (InvalidOperationException) { }
+            }
+            Check("메뉴에서 연 확대: 캡처·녹화 준비 중이 아니면 연다(220ms 뒤에도 다시 확인)", !CaptureUi.ZoomBlocked() && !CaptureZoom.Active, null);
+            st.CaptureKeys = null;
         }
 
         static void DrawPictures()

@@ -56,7 +56,7 @@ namespace Bakkum
         public string RecordCam { get; set; }
         /// 지난번에 고른 화면 녹화 영역 비율: free · 16:9 · 9:16 · 1:1 · 4:5 · 4:3 · 3:4
         public string RecordRatio { get; set; }
-        /// 화면 캡처 단축키: 방식 이름(smart · area · window · unit · full · fixed · last · history) → "Ctrl+Shift+X" 같은 글. 빈 글이면 끔.
+        /// 화면 캡처 단축키: 방식 이름(smart · area · window · unit · full · fixed · scroll · pin · zoom · draw · last · delay · history) → "Ctrl+Shift+X" 같은 글. 빈 글이면 끔.
         public System.Collections.Generic.Dictionary<string, string> CaptureKeys { get; set; }
         /// 캡처한 뒤: both(복사 + 결과 창) · copy(복사만) · editor(결과 창만)
         public string CaptureAfter { get; set; }
