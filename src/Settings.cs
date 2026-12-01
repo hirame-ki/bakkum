@@ -118,7 +118,7 @@ namespace Bakkum
             RecordSound = "none";
             RecordCam = "none";
             RecordRatio = "free";
-            CaptureKeys = new System.Collections.Generic.Dictionary<string, string> { { "smart", "Ctrl+Shift+X" } };
+            CaptureKeys = new System.Collections.Generic.Dictionary<string, string> { { "smart", Bakkum.CaptureKeys.DefaultSmart } };
             CaptureAfter = "both";
             CaptureQuick = false;
             CaptureCursor = false;
