@@ -60,10 +60,12 @@ namespace Bakkum
                 CapShownWindowChecks();
                 CapScrollChecks();
                 CapScrollUiChecks();
+                CapPinChecks();
                 CapSettingsChecks();
                 CapRealScreenChecks();
                 CapOverlayOnScreenChecks();
                 CapScrollOnScreenChecks();
+                CapPinOnScreenChecks();
                 CapScrollBrowserChecks();
                 CapPictures();
             }
@@ -1900,6 +1902,7 @@ namespace Bakkum
                 CapPicture("capture_overlay_" + s + ".png", delegate { return CaptureUi.PreviewOverlay(s); });
             }
             CapScrollPictures();
+            CapPinPictures();
             // 설정의 '화면 캡처' 쪽: 스크롤 없이 끝까지 펼쳐서
             string path = P("capture_settings.png");
             try

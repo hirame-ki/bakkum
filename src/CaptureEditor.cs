@@ -2519,6 +2519,7 @@ namespace Bakkum
                     case Key.Y: Redo(); break;
                     case Key.N: NewCapture("smart"); break;
                     case Key.P: Print(); break;
+                    case Key.T: Pin(); break;
                     case Key.H: CaptureHistoryWindow.Open(); break;
                     case Key.D0:
                     case Key.NumPad0: Fit(); break;
@@ -2633,6 +2634,7 @@ namespace Bakkum
             EndText(true);
             var items = new List<CapMenuItem>
             {
+                new CapMenuItem { Text = "화면에 고정", Glyph = "pin", Key = "Ctrl+T", Run = Pin },
                 new CapMenuItem { Text = "캡처 폴더에 바로 저장", Glyph = "save", Key = "Ctrl+Shift+S", Run = QuickSave },
                 new CapMenuItem { Text = "캡처 폴더 열기", Glyph = "folder", Run = delegate
                 {
@@ -2694,6 +2696,24 @@ namespace Bakkum
                 Log.Write("캡처 결과 그리기 실패: " + ex.GetType().Name);
                 SetStatus("그림을 만들지 못했어요. 그림이 너무 크면 저장 크기를 줄여 보세요.", false);
                 return null;
+            }
+        }
+
+        /// 지금 보이는 그대로(표시를 얹은 그림)를 화면 맨 위에 띄워 둔다
+        void Pin()
+        {
+            EndText(true);
+            var img = Output();
+            if (img == null) return;
+            try
+            {
+                CapturePin.Show(img, shot.Time, shot.Title);
+                SetStatus("화면에 띄웠어요 · 끌어서 옮기고, 휠로 크게·작게 해요.", false);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("화면에 고정 실패: " + ex.GetType().Name);
+                SetStatus("그림을 화면에 띄우지 못했어요.", false);
             }
         }
 

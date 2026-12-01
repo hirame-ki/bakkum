@@ -1294,6 +1294,11 @@ namespace Bakkum
                     var img = Picture(it);
                     if (img != null && !CaptureUi.Copy(img)) App.Notify("캡처 목록", "다른 프로그램이 클립보드를 쓰고 있어서 복사하지 못했어요. 잠시 뒤 다시 해 주세요.", true);
                 } },
+                new CapMenuItem { Text = "화면에 고정", Glyph = "pin", Run = delegate
+                {
+                    var img = Picture(it);
+                    if (img != null) CapturePin.Show(img, CaptureStore.ToResult(it, img).Time, it.Title);
+                } },
                 new CapMenuItem { Text = "다른 이름으로 저장", Glyph = "save", Run = delegate { SaveOne(it); } },
                 null,
                 new CapMenuItem { Text = selecting && chosen.Contains(it.Id) ? "고르기 풀기" : "고르기", Glyph = "check", Run = delegate
