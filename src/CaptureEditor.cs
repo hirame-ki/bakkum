@@ -127,6 +127,9 @@ namespace Bakkum
         // ── 글자 뽑기 · 개인정보 찾기 ──
         bool reading;
         int readRound;
+        // AI 도구(배경 지우기·화질 개선)를 돌리는 중인지, 멈추라고 했는지(다른 스레드가 읽는다)
+        bool aiBusy;
+        volatile bool aiCancel;
 
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -433,6 +436,7 @@ namespace Bakkum
             // 읽던 것이 있으면 버린다(다른 그림에 얹히지 않게)
             readRound++;
             reading = false;
+            aiCancel = true;
             shot = r;
             source = r.Image;
             pixels = null;
@@ -618,7 +622,7 @@ namespace Bakkum
                 Height = double.NaN,
                 Padding = new Thickness(6, 7, 6, 6),
                 MinWidth = 58,
-                ToolTip = "더 보기: 글자 뽑기 · 개인정보 찾아 가리기 · 화면에 고정 · 바로 저장 · 인쇄 · 바꿈 메뉴로 보내기 · 테두리 · 저장 크기 · 캡처 목록 · 설정",
+                ToolTip = "더 보기: 글자 뽑기 · 개인정보 찾아 가리기 · 배경 지우기 · 화질 개선 · 화면에 고정 · 바로 저장 · 인쇄 · 바꿈 메뉴로 보내기 · 테두리 · 저장 크기 · 캡처 목록 · 설정",
                 VerticalAlignment = VerticalAlignment.Top
             };
             more.Content = TabFace("more", "더 보기", more);
@@ -2605,6 +2609,13 @@ namespace Bakkum
 
         void Escape()
         {
+            if (aiBusy)
+            {
+                // 모델을 받는 중이거나 돌리는 중: 창을 닫지 않고 그 일만 멈춘다
+                aiCancel = true;
+                SetStatus("멈추는 중이에요…", false);
+                return;
+            }
             if (drag != Drag.None)
             {
                 CancelDrag();
@@ -2644,10 +2655,18 @@ namespace Bakkum
         void ShowMore(FrameworkElement target)
         {
             EndText(true);
+            CapMenu.Show(target, MoreItems(), false);
+        }
+
+        /// [더 보기]의 줄들(null은 나눔 선)
+        internal List<CapMenuItem> MoreItems()
+        {
             var items = new List<CapMenuItem>
             {
                 new CapMenuItem { Text = "글자 뽑기", Glyph = "letter", Key = "Ctrl+E", Run = ReadText },
                 new CapMenuItem { Text = "개인정보 찾아 가리기", Glyph = "blur", Run = FindPrivate },
+                new CapMenuItem { Text = "배경 지우기", Glyph = "cut", Run = CutBackground },
+                new CapMenuItem { Text = "화질 개선", Glyph = "spark", Run = Sharpen },
                 null,
                 new CapMenuItem { Text = "화면에 고정", Glyph = "pin", Key = "Ctrl+T", Run = Pin },
                 new CapMenuItem { Text = "캡처 폴더에 바로 저장", Glyph = "save", Key = "Ctrl+Shift+S", Run = QuickSave },
@@ -2676,7 +2695,9 @@ namespace Bakkum
             items.Add(null);
             items.Add(new CapMenuItem { Text = "캡처 목록", Glyph = "book", Key = "Ctrl+H", Run = delegate { CaptureHistoryWindow.Open(); } });
             items.Add(new CapMenuItem { Text = "캡처 설정", Glyph = "settings", Run = delegate { App.OpenSettings("capture"); } });
-            CapMenu.Show(target, items, false);
+            long used = CaptureModels.UsedBytes();
+            if (used > 0) items.Add(new CapMenuItem { Text = "받은 AI 모델 지우기 (" + WhisperModels.Words(used) + ")", Glyph = "trash", Run = DeleteModels });
+            return items;
         }
 
         void SetFrame(string f)
@@ -2890,6 +2911,188 @@ namespace Bakkum
             return added.Count;
         }
 
+        // ── AI 도구: 배경 지우기 · 화질 개선 ──
+
+        /// 배경 지우기: 가운데 되는 것만 남기고 나머지를 투명하게 한 그림을 새 결과 창에 연다
+        void CutBackground()
+        {
+            RunAi(CaptureModels.Cut, "배경 지우기", "cut", "배경을 지우는 중", "배경 지움",
+                "배경을 지웠어요 · 투명한 곳은 PNG로 저장하면 그대로 남아요. 덜 지워진 곳은 [자르기]로 다듬어 다시 해 보세요.",
+                delegate (BitmapSource img, Action<double> progress, Func<bool> stop) { return CaptureCut.Run(img, stop); });
+        }
+
+        /// 화질 개선: 2배나 4배로 키우며 또렷하게 한 그림을 새 결과 창에 연다
+        void Sharpen()
+        {
+            EndText(true);
+            int w, h;
+            CapPaint.OutputSize(imgW, imgH, state, out w, out h);
+            string why = CaptureSharp.WhyNot(w, h);
+            if (why != null)
+            {
+                Dialog.Ask(this, H, "spark", "화질 개선을 할 수 없어요", why, null, "확인");
+                return;
+            }
+            string scale = "2";
+            var panel = new StackPanel();
+            var cap = Prompts.Caption("얼마나 키울까요?");
+            cap.Margin = new Thickness(0, 0, 0, 6);
+            panel.Children.Add(cap);
+            panel.Children.Add(Prompts.Chips(H, new[] { "2", "4" }, new[] { "2배 (" + w * 2 + " × " + h * 2 + ")", "4배 (" + w * 4 + " × " + h * 4 + ")" }, scale, delegate (string v) { scale = v; }));
+            int tiles = CaptureSharp.TileCount(w, h);
+            var note = Theme.MetaLabel("작거나 흐린 그림을 키우면서 글자와 선을 또렷하게 다시 그려요. 없던 것을 지어낼 수 있으니 숫자·이름은 원본과 맞는지 확인해 주세요. 이 크기는 조각 " + tiles + "개라 보통 " + SecondsText(tiles) + "쯤 걸려요(PC마다 달라요). Esc로 멈출 수 있어요.");
+            note.Margin = new Thickness(0, 6, 0, 0);
+            panel.Children.Add(note);
+            if (Dialog.Ask(this, H, "spark", "화질을 개선할까요?", null, panel, "취소", "개선하기") != 1) return;
+            int k = scale == "4" ? 4 : 2;
+            RunAi(CaptureModels.Sharp, "화질 개선", "spark", "화질을 개선하는 중", "화질 개선 " + k + "배",
+                k + "배로 키웠어요 · 숫자·이름처럼 틀리면 안 되는 곳은 원본과 맞는지 확인해 주세요.",
+                delegate (BitmapSource img, Action<double> progress, Func<bool> stop) { return CaptureSharp.Run(img, k, progress, stop); });
+        }
+
+        /// 조각 수로 어림한 시간(2026-12-01 실측: 조각 하나에 0.6초쯤)
+        internal static string SecondsText(int tiles)
+        {
+            int s = (int)Math.Ceiling(tiles * 0.7);
+            if (s < 10) return "몇 초";
+            if (s < 50) return ((s + 9) / 10 * 10) + "초";
+            return "1분" + (s >= 80 ? " 넘게" : "");
+        }
+
+        /// 모델을 (없으면 묻고 받아서) 돌리고 결과를 새 결과 창에 연다. 창은 그동안 그대로 쓸 수 있고 Esc로 멈춘다.
+        void RunAi(CaptureModel m, string title, string glyph, string doing, string tag, string doneText, Func<BitmapSource, Action<double>, Func<bool>, BitmapSource> work)
+        {
+            EndText(true);
+            if (reading || aiBusy)
+            {
+                SetStatus("하던 일이 끝난 뒤에 다시 눌러 주세요.", false);
+                return;
+            }
+            var img = Output();
+            if (img == null) return;
+            if (!img.IsFrozen && img.CanFreeze) img.Freeze();
+            if (!CaptureModels.Ready(m) && Dialog.Ask(this, H, glyph, m.Words.Object + " 받을까요?", CaptureModels.AskBody(m), null, "그만두기", "받고 " + title) != 1) return;
+            reading = true;
+            aiBusy = true;
+            aiCancel = false;
+            int round = ++readRound;
+            SetStatus(doing + "이에요… · Esc로 멈추기", false);
+            var ui = Dispatcher;
+            int lastPercent = -1;
+            string lastWhat = null;
+            Action<string, double> say = delegate (string what, double p)
+            {
+                int percent = (int)Math.Round(Math.Max(0, Math.Min(1, p)) * 100);
+                if (percent == lastPercent && what == lastWhat) return;
+                lastPercent = percent;
+                lastWhat = what;
+                ui.BeginInvoke(new Action(delegate
+                {
+                    if (round == readRound && aiBusy) SetStatus(what + " " + percent + "% · Esc로 멈추기", false);
+                }));
+            };
+            Func<bool> stop = delegate { return aiCancel; };
+            CaptureUi.InBackground(delegate
+            {
+                try
+                {
+                    CaptureModels.Prepare(m, say, stop);
+                    return work(img, delegate (double p) { say(doing, p); }, stop);
+                }
+                catch (OperationCanceledException)
+                {
+                    return null;
+                }
+            }, Object(title) + " 하지 못했어요. 다시 해 주세요.", delegate (BitmapSource result, string error)
+            {
+                aiBusy = false;
+                if (round != readRound) return;
+                reading = false;
+                if (error != null)
+                {
+                    SetStatus(Object(title) + " 하지 못했어요.", false);
+                    Dialog.Ask(this, H, glyph, Object(title) + " 하지 못했어요", error, null, "확인");
+                    return;
+                }
+                if (result == null)
+                {
+                    SetStatus("멈췄어요. 받던 모델은 다음에 이어서 받아요.", false);
+                    return;
+                }
+                ShowAiResult(result, tag, doneText);
+            });
+        }
+
+        /// 목적어 꼴: 받침이 있으면 '을', 없으면 '를'(화질 개선을 · 배경 지우기를)
+        internal static string Object(string word)
+        {
+            if (string.IsNullOrEmpty(word)) return word;
+            char c = word[word.Length - 1];
+            bool closed = c >= '가' && c <= '힣' && (c - '가') % 28 != 0;
+            return word + (closed ? "을" : "를");
+        }
+
+        internal CaptureEditor LastAiForTest;
+
+        /// AI 도구가 만든 그림을 새 결과 창에 연다(이 창의 원본·손질은 그대로 둔다). 캡처 목록에도 남긴다.
+        internal CaptureEditor ShowAiResult(BitmapSource result, string tag, string doneText)
+        {
+            var r = new CaptureResult
+            {
+                Image = result,
+                Region = new System.Drawing.Rectangle(shot.Region.X, shot.Region.Y, result.PixelWidth, result.PixelHeight),
+                Title = string.IsNullOrEmpty(shot.Title) ? tag : shot.Title + " · " + tag,
+                Time = DateTime.Now,
+                Mode = shot.Mode,
+                Scale = shot.Scale
+            };
+            if (AppSettings.Current.CaptureHistory) CaptureStore.Add(r);
+            CaptureEditor w;
+            if (forceClose) w = ForTest(r);
+            else
+            {
+                w = new CaptureEditor(r, false);
+                w.Show();
+                w.Activate();
+            }
+            w.SetStatus(doneText, false);
+            LastAiForTest = w;
+            SetStatus(tag + " 그림을 새 창에 열었어요.", false);
+            return w;
+        }
+
+        /// 받은 AI 모델(배경 지우기·화질 개선)을 모두 지운다. 다음에 쓸 때 다시 묻고 받는다.
+        void DeleteModels()
+        {
+            if (aiBusy)
+            {
+                SetStatus("AI 도구가 끝난 뒤에 지워 주세요.", false);
+                return;
+            }
+            long used = CaptureModels.UsedBytes();
+            if (Dialog.Ask(this, H, "trash", "받은 AI 모델을 지울까요?", "배경 지우기·화질 개선 모델 " + WhisperModels.Words(used) + "를 이 PC에서 지워요. 다음에 쓸 때 다시 물어보고 받아요.", null, "취소", "지우기") != 1) return;
+            try
+            {
+                CaptureModels.DeleteAll();
+                SetStatus("받은 AI 모델을 지웠어요.", false);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("캡처 AI 모델 지우기 실패: " + ex.GetType().Name);
+                SetStatus("지우지 못했어요. 잠시 뒤 다시 해 주세요.", false);
+            }
+        }
+
+        internal Rect PictureSizeForTest
+        {
+            get { return new Rect(0, 0, imgW, imgH); }
+        }
+
+        internal string TitleForTest
+        {
+            get { return shot.Title; }
+        }
+
         internal string StatusForTest
         {
             get { return statusText.Text; }
@@ -3097,6 +3300,7 @@ namespace Bakkum
         {
             EndText(true);
             if (drag != Drag.None) CancelDrag();
+            aiCancel = true;
             if (forceClose || !Dirty) return;
             bool kept = AppSettings.Current.CaptureHistory;
             int a = Dialog.Ask(this, H, "capture", "손질한 캡처를 두고 닫을까요?",
