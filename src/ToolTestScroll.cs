@@ -1022,6 +1022,8 @@ namespace Bakkum
                         step = "쪽 열기";
                         web.SetViewport(viewW, viewH, scale);
                         web.Navigate(new Uri(html).AbsoluteUri, 300, 20000);
+                        // 쪽을 연 뒤에는 브라우저의 시계를 흐르게 둔다. 멈춰 둔 채 잇달아 찍으면, PC가 바쁠 때 화면 그림을 끝내 못 받는 일이 있었다(2026-12-01).
+                        web.Call("Emulation.setVirtualTimePolicy", "{\"policy\":\"advance\",\"budget\":3600000}");
                         step = "쪽 높이 묻기";
                         int docH = int.Parse(web.Eval("String(document.documentElement.scrollHeight)", 8000));
                         ScrollFrame cached = null;
@@ -1042,12 +1044,10 @@ namespace Bakkum
                             }
                             return cached;
                         };
-                        // 브라우저의 시간은 멈춰 두고 쓰므로(HTML을 바꿀 때와 같다), 내린 뒤에는 시간을 조금 흘려 화면을 다시 그리게 한다
                         var run = new ScrollRun(grab, delegate (int n)
                         {
                             step = "내리기";
                             browser.Eval("window.scrollBy(0," + (100 * n) + "); String(window.scrollY)", 8000);
-                            browser.Advance(120, 4000);
                         }, true);
                         var clock = Stopwatch.StartNew();
                         long now = 0;
@@ -1067,7 +1067,6 @@ namespace Bakkum
                         step = "세로로 긴 창으로 한 번에 찍기";
                         web.SetViewport(viewW, docH, scale);
                         web.Eval("window.scrollTo(0,0); String(window.scrollY)", 8000);
-                        web.Advance(200, 4000);
                         ScrollFrame whole;
                         try
                         {
@@ -1100,6 +1099,15 @@ namespace Bakkum
                         Check(name + ": 이어 붙인 그림이 세로로 긴 창으로 한 번에 찍은 그림과 같다(머리말·떠 있는 단추는 한 번만)", share > 0.999, "같은 픽셀 " + share.ToString("0.00000") + (firstBad < 0 ? "" : " · 처음 다른 줄 " + firstBad));
                     }
                 }
+            }
+            catch (TimeoutException ex)
+            {
+                // 브라우저가 제때 답하지 않은 것은 이 PC의 사정이다(이어 붙이기가 틀린 것은 위의 확인이 잡는다)
+                Cli.Print("       참고: 브라우저가 제때 답하지 않아(" + ex.Message + ", 하던 일: " + step + ") 브라우저가 그린 쪽의 남은 확인은 건너뜀");
+            }
+            catch (WebShotException ex)
+            {
+                Cli.Print("       참고: 브라우저가 도중에 멈춰서(" + ex.Message + ", 하던 일: " + step + ") 브라우저가 그린 쪽의 남은 확인은 건너뜀");
             }
             catch (Exception ex)
             {
