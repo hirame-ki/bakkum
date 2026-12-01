@@ -15,6 +15,8 @@
 #   capture (screen capture: selection math on a made-up desktop, shortcut keys, marks, the recent list and the
 #   result window; scrolling capture stitched from a made-up long page and from a small test window shown on the real
 #   screen for a few seconds; it saves pictures of its windows as capture_*.png in -Dir. The real screen is only measured, never saved).
+#   draw (marks on a pinned capture: the shared marking part checked without windows, the pin's tool bar on a window
+#   placed far off screen with a made-up screen for the bar; no clipboard, no global hot keys; saves draw_*.png in -Dir).
 #   scroll (only the scrolling-capture math from the capture suite: made-up pages, no window, no real screen, no browser.
 #   Not in the default set; capture already runs it).
 #   scrolllab (scrolling-capture lab, not in the default set: made-up pages, then, if -Dir\lab.txt exists, each of its lines
@@ -44,7 +46,7 @@
 # - Suites run one after another, never at the same time (video suites are heavy on the GPU).
 # - The full output of each suite is saved as <Dir>\result_<suite>.txt (UTF-8).
 param(
-    [string[]]$Suites = @("video,record,proxyquick,phone,update,look,web,capture"),
+    [string[]]$Suites = @("video,record,proxyquick,phone,update,look,web,capture,draw"),
     [string]$Dir = "",
     [string]$Exe = "",
     [string]$Inner = "",

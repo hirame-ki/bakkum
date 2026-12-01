@@ -33,6 +33,8 @@ namespace Bakkum
         public string Mode = "";
         /// 찍은 모니터의 배율(1.5 = 150%). 결과 창의 표시 굵기·글자 크기를 이만큼 키운다.
         public double Scale = 1;
+        /// 그림 위에 얹은 표시(고정한 그림을 결과 창으로 보낼 때). 없으면 null.
+        public CapState Marks;
     }
 
     /// 찍을 곳 고르기 한 번: 모니터마다 덮는 창 + 고르기 계산 하나 + 막대·확대경
