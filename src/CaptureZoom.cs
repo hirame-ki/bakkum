@@ -218,20 +218,32 @@ namespace Bakkum
         }
 
         /// 다른 단축키가 눌렸다(전역 단축키는 이 창보다 먼저 받는다)
-        internal void FromHotkey(string m)
+        /// 떠 있는 동안 단축키가 왔다. 이 창이 맡았으면 true, 아니면 false(그러면 그 캡처를 평소대로 한다:
+        /// 확대한 채 새 캡처 키를 누르면 확대한 화면이 얼려져 그 위에서 골라 찍는다).
+        internal static bool TakeHotkey(string m)
+        {
+            return current != null && current.FromHotkey(m);
+        }
+
+        internal bool FromHotkey(string m)
         {
             if (m == "draw" && mode == "zoom")
             {
                 EnterDraw(true);
-                return;
+                return true;
             }
             // 지금 화면을 연 키(확대 중 확대 키, 그리기 중 그리기 키)는 끝내기. 그 밖의 단축키는 이 창도 같은 조합을 쓰면
-            // 이 창의 일이 먼저다(그리기 중 Ctrl+Shift+Z = 다시, 새 캡처 키 Ctrl+Shift+S = 골라서 저장).
+            // 이 창의 일이 먼저다(사용자가 Ctrl+Shift+Z로 바꿔 둔 확대 키는 그리기 중 '다시', Ctrl+Shift+S로 바꿔 둔 새 캡처 키는 '골라서 저장').
             bool mine = m == "draw" || (m == "zoom" && mode == "zoom");
             ModifierKeys mods;
             Key k;
-            if (!mine && CaptureKeys.TryParseKey(CaptureKeys.TextOf(m), out mods, out k) && HandleKey(k, mods)) return;
-            if (m == "zoom" || m == "draw") AskFinish();
+            if (!mine && CaptureKeys.TryParseKey(CaptureKeys.TextOf(m), out mods, out k) && HandleKey(k, mods)) return true;
+            if (m == "zoom" || m == "draw")
+            {
+                AskFinish();
+                return true;
+            }
+            return false;
         }
 
         DateTime finishAskedAt = DateTime.MinValue;

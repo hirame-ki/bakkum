@@ -1028,6 +1028,11 @@ namespace Bakkum
                 bool kept = !dz.FinishedForTest && dz.InkForTest.State.Marks.Count == 1 && dz.TagForTest.StartsWith("그린 것이 있어요", StringComparison.Ordinal);
                 bool altKey = !dz.HandleKey(Key.Z, Ctrl | Alt) && dz.InkForTest.State.Marks.Count == 1;
                 Check("화면에 그리기: 처음 키 Ctrl+Alt+Z(확대)를 누르면 그린 것을 되돌리지 않고 끝낼지 한 번 묻는다", kept && altKey, dz.TagForTest);
+                // 이 창이 쓰지 않는 새 캡처 키(Ctrl+Alt+S)는 맡지 않는다 → 평소대로 캡처(확대·그린 화면이 얼려진 채 골라 찍는다)
+                st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Alt+S" } };
+                bool passOn = !dz.FromHotkey("smart") && dz.ModeForTest == "draw" && !dz.FinishedForTest;
+                st.CaptureKeys = null;
+                Check("화면에 그리기: 창이 쓰지 않는 새 캡처 키는 넘겨서 평소대로 찍게 한다", passOn, dz.ModeForTest);
             }
             finally
             {

@@ -67,11 +67,7 @@ namespace Bakkum
                 return;
             }
             // 화면 확대·그리기 중에는 단축키가 그 창으로 간다(같은 키 = 끝내기, 확대 중 그리기 키 = 그리기로)
-            if (CaptureZoom.Active)
-            {
-                CaptureZoom.Start(mode);
-                return;
-            }
+            if (CaptureZoom.Active && CaptureZoom.TakeHotkey(mode)) return;
             if (mode == "zoom" || mode == "draw")
             {
                 // 캡처할 곳을 고르는 중·녹화를 준비하는 중에는 덮지 않는다
