@@ -366,6 +366,9 @@ namespace Bakkum
                 Edges e;
                 if (DwmGetWindowAttribute(h, 9, out e, Marshal.SizeOf(typeof(Edges))) != 0 && !GetWindowRect(h, out e)) continue;
                 var real = new Box(e.Left, e.Top, e.Right - e.Left, e.Bottom - e.Top);
+                // 화면에 고정한 그림: 창에는 그림자 자리가 둘러 있으니 그림만 창으로 잡는다(다시 찍으면 그 그림 그대로)
+                Box? pinned = CapturePin.PictureOf(h, real);
+                if (pinned != null) real = pinned.Value;
                 Edges raw;
                 if (!GetWindowRect(h, out raw)) raw = e;
                 var w = new CaptureWin

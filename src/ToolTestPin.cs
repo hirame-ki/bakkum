@@ -48,6 +48,10 @@ namespace Bakkum
             bool usual = copy && edit && !pin;
             CaptureUi.Plan("copy", "pin", false, out copy, out edit, out save, out pin);
             Check("화면에 고정: 막대의 [고정]이나 설정의 '복사 + 화면에 고정'이면 복사하고 띄운다(결과 창은 열지 않는다)", byButton && bySetting && usual && copy && !pin && !edit, byButton + " " + bySetting + " " + usual);
+            // 스크롤 캡처는 길어서 띄워 두기에 맞지 않는다: 설정이 '복사 + 화면에 고정'이어도 복사하고 결과 창을 연다
+            CaptureUi.Plan("", CaptureUi.AfterFor("scroll", "pin"), false, out copy, out edit, out save, out pin);
+            Check("화면에 고정: 스크롤 캡처는 '복사 + 화면에 고정'이어도 결과 창으로 연다(다른 방식·다른 설정은 그대로)", copy && edit && !pin
+                && CaptureUi.AfterFor("smart", "pin") == "pin" && CaptureUi.AfterFor("full", "pin") == "pin" && CaptureUi.AfterFor("scroll", "copy") == "copy" && CaptureUi.AfterFor("scroll", "editor") == "editor", CaptureUi.AfterFor("scroll", "pin"));
 
             // 고르기 화면: 고른 뒤 P
             var desk = CaptureUi.DemoDesk();
@@ -163,10 +167,45 @@ namespace Bakkum
                 var q = CapturePin.ForTest(PinPattern(200, 120), DateTime.Now, "", new Rect(-20000, -19000, 200, 120), 1);
                 q.Show();
                 PumpUi(100);
-                bool two = CapturePin.Count == 2 && q.MenuForTest().Last() == "고정한 것 모두 닫기 (2개)";
+                bool two = CapturePin.Count == 2 && q.MenuForTest().Last() == "고정한 것 모두 닫기 (2개)" && CaptureUi.UnpinLabel() == "고정한 캡처 모두 닫기 (2개)";
                 bool esc = q.HandleKey(Key.Escape, NoMods);
                 PumpUi(80);
                 Check("고정 창: 여러 개를 띄울 수 있고, Esc는 그 창만 닫는다", two && esc && CapturePin.Count == 1 && CapturePin.AllForTest[0] == p, CapturePin.Count + "개");
+                // 큰 그림(전체 화면 캡처 크기)은 1,200만 픽셀을 넘지 않는 데까지만 커진다(투명한 창은 창 크기만큼 메모리를 쓴다)
+                var big = CapturePin.ForTest(PinPattern(64, 64), DateTime.Now, "전체 화면", new Rect(-20000, -18000, 1920 / dpi, 1080 / dpi), dpi);
+                for (int i = 0; i < 80; i++) big.HandleWheel(120, false, new Point(40, 40));
+                Rect bigRect = big.ImageRectForTest;
+                double bigPixels = bigRect.Width * dpi * bigRect.Height * dpi;
+                Check("고정 창: 큰 그림은 화면 픽셀 1,200만 개까지만 커진다(1920×1080이면 2.4배쯤)", big.ZoomForTest > 2.3 && big.ZoomForTest < 2.5 && bigPixels <= 12000000 * 1.001, big.ZoomForTest.ToString("0.000") + "배 · " + (bigPixels / 1000000).ToString("0.00") + "백만 픽셀");
+                big.Close();
+                // 아주 긴 그림(이어 붙인 것): 화면 안에 다 보이게 줄여 띄우고, 그보다 더 줄어들지 않고, 1,200만 픽셀까지만 커진다
+                var longPin = CapturePin.ForTest(PinPattern(64, 64), DateTime.Now, "아주 긴 문서", new Rect(100, 50, 600, 13333), 1.5);
+                longPin.FitForTest(new Rect(0, 0, 1280, 720));
+                Rect longFit = longPin.ImageRectForTest;
+                double fitted = longPin.ZoomForTest;
+                longPin.HandleWheel(-120, false, new Point(20, 20));
+                bool noSmaller = Math.Abs(longPin.ZoomForTest - fitted) < 0.000001;
+                for (int i = 0; i < 80; i++) longPin.HandleWheel(120, false, new Point(20, 20));
+                Rect longBig = longPin.ImageRectForTest;
+                double longPixels = longBig.Width * 1.5 * longBig.Height * 1.5;
+                // 1,800만 픽셀짜리라 '원래 크기'(1)로는 못 간다: 띄울 수 있는 가장 큰 배율에 머문다
+                bool cannotReset = longPin.HandleKey(Key.D1, NoMods) && Math.Abs(longPin.ZoomForTest - Math.Sqrt(12000000 / (900.0 * 19999.5))) < 0.001;
+                Check("고정 창: 아주 긴 그림도 화면 안에 다 보이게 띄우고, 그보다 줄어들지 않고, 1,200만 픽셀까지만 커진다", fitted < 0.1 && longFit.Height <= 648.5 && longFit.Y >= 0 && longFit.Bottom <= 720.5 && noSmaller && longPixels <= 12000000 * 1.001 && longPixels > 11000000 && cannotReset,
+                    "맞춘 배율 " + fitted.ToString("0.0000") + " · 높이 " + longFit.Height.ToString("0") + " · 가장 크게 " + (longPixels / 1000000).ToString("0.00") + "백만 픽셀");
+                longPin.Close();
+                // 화면 가장자리: 방향키나 줄이기로 화면 밖으로 다 나가지 않는다(지어낸 화면 1280×720)
+                CapturePin.ScreenForTest = new Rect(0, 0, 1280, 720);
+                var edge = CapturePin.ForTest(PinPattern(64, 64), DateTime.Now, "", new Rect(-348, 100, 400, 200), 1);
+                for (int i = 0; i < 5; i++) edge.HandleKey(Key.Left, Shift);
+                double inside = edge.ImageRectForTest.Right;
+                edge.HandleKey(Key.Right, Shift);
+                double backIn = edge.ImageRectForTest.Right;
+                for (int i = 0; i < 40; i++) edge.HandleKey(Key.OemMinus, NoMods);
+                Rect small = edge.ImageRectForTest;
+                Check("고정 창: 방향키로 옮기거나 줄여도 화면 밖으로 다 나가지 않는다(32는 걸쳐 둔다)", Math.Abs(inside - 32) < 0.01 && Math.Abs(backIn - 42) < 0.01 && small.Height < 30 && small.Right >= small.Height - 0.01 && small.X < 0,
+                    "왼쪽으로 다섯 번 뒤 " + inside.ToString("0.#") + " · 줄인 뒤 " + small.X.ToString("0.#") + "~" + small.Right.ToString("0.#"));
+                edge.Close();
+                CapturePin.ScreenForTest = null;
                 // 화면보다 큰 그림(이어 붙인 긴 그림)은 화면 안에 들어오게 줄여서 띄운다
                 var tallPin = CapturePin.ForTest(PinPattern(900, 4000), DateTime.Now, "긴 문서", new Rect(100, 50, 600, 2666.7), 1.5);
                 tallPin.FitForTest(new Rect(0, 0, 1280, 720));
@@ -174,7 +213,7 @@ namespace Bakkum
                 Check("고정 창: 화면보다 큰 그림은 화면의 90% 안에 들어오게 줄여 띄운다", tallPin.ZoomForTest < 1 && fit.Height <= 720 * 0.9 + 0.5 && fit.Y >= 0 && fit.Bottom <= 720.5, tallPin.ZoomForTest.ToString("0.000") + " · " + fit.Height.ToString("0"));
                 CapturePin.CloseAll();
                 PumpUi(80);
-                Check("고정 창: 모두 닫기", CapturePin.Count == 0, CapturePin.Count + "개");
+                Check("고정 창: 모두 닫기(알림 영역 메뉴의 줄도 사라진다)", CapturePin.Count == 0 && CaptureUi.UnpinLabel() == null, CapturePin.Count + "개");
             }
             catch (Exception ex)
             {
@@ -183,6 +222,7 @@ namespace Bakkum
             finally
             {
                 CapturePin.CopyHookForTest = null;
+                CapturePin.ScreenForTest = null;
                 CapturePin.CloseAll();
                 st.CaptureFolder = folder0;
             }
@@ -260,6 +300,23 @@ namespace Bakkum
                     }
                 }
                 Check("진짜 화면: 고정한 그림이 찍은 그 자리에 픽셀 그대로 보인다(배율 " + Math.Round(screen.Scale * 100) + "%)", there > 0.999, "같은 픽셀 " + there.ToString("0.00000") + off);
+                // 고르기 화면이 이 창을 잡을 때: 그림자 자리를 뺀 그림만 잡는다(다시 찍으면 그 그림 그대로)
+                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(pin).Handle;
+                var desk = CaptureDesk.Grab(false, null);
+                var path = desk.PathAt(new Point(region.X + region.Width / 2, region.Y + region.Height / 2));
+                var top = path.Count > 0 ? path[0] : null;
+                bool exact = false;
+                if (top != null && top.Real == region)
+                {
+                    var again = Bgra.From(desk.Crop(region));
+                    long same = 0, all = (long)region.Width * region.Height;
+                    for (int i = 0; i < all; i++)
+                    {
+                        if (again.P[i * 4] == want.P[i * 4] && again.P[i * 4 + 1] == want.P[i * 4 + 1] && again.P[i * 4 + 2] == want.P[i * 4 + 2]) same++;
+                    }
+                    exact = same > all * 0.999;
+                }
+                Check("진짜 화면: 고르기 화면은 고정한 그림을 그림만(그림자 자리를 빼고) 창으로 잡고, 다시 찍으면 그 그림 그대로다", top != null && top.Hwnd == hwnd && top.Real == region && exact, top == null ? "창을 못 찾음" : top.Real + " · 바라는 곳 " + region);
                 // 끌어서 옮긴 것처럼 창을 옮긴다(가로 160, 세로 80픽셀)
                 pin.Left += 160 / screen.Scale;
                 pin.Top += 80 / screen.Scale;

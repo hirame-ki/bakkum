@@ -354,6 +354,11 @@ namespace Bakkum
                 else RecordUi.Open();
             });
             capture.DropDownItems.Add(record);
+            // 화면에 고정한 그림이 있을 때만 보인다(화면 밖으로 밀려나 못 찾는 그림도 여기서 닫는다)
+            var unpinLine = new System.Windows.Forms.ToolStripSeparator { Visible = false };
+            var unpin = new System.Windows.Forms.ToolStripMenuItem("고정한 캡처 모두 닫기", null, delegate { CapturePin.CloseAll(); }) { Visible = false };
+            capture.DropDownItems.Add(unpinLine);
+            capture.DropDownItems.Add(unpin);
             menu.Items.Add(capture);
             var recent = new System.Windows.Forms.ToolStripMenuItem("최근 결과");
             menu.Items.Add(recent);
@@ -364,6 +369,9 @@ namespace Bakkum
             menu.Opening += delegate
             {
                 record.Text = RecordUi.Recording ? "녹화 끝내기" : "화면 녹화";
+                string unpinText = CaptureUi.UnpinLabel();
+                unpinLine.Visible = unpin.Visible = unpinText != null;
+                if (unpinText != null) unpin.Text = unpinText;
                 foreach (var x in capture.DropDownItems.OfType<System.Windows.Forms.ToolStripMenuItem>())
                 {
                     var tagged = x.Tag as string;

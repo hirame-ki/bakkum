@@ -364,7 +364,7 @@ namespace Bakkum
                 grid.Children.Add(rb);
             }
             stack.Children.Add(grid);
-            var after = Theme.MetaLabel("복사하면 붙여 넣을 곳에서 바로 Ctrl+V를 누르면 돼요. 결과 창에서는 표시·자르기를 하고 다시 복사·저장해요. 화면에 고정하면 찍은 그림이 화면 맨 위에 떠 있어서, 끌어서 옮기며 다른 창과 같이 볼 수 있어요.");
+            var after = Theme.MetaLabel("복사하면 붙여 넣을 곳에서 바로 Ctrl+V를 누르면 돼요. 결과 창에서는 표시·자르기를 하고 다시 복사·저장해요. 화면에 고정하면 찍은 그림이 화면 맨 위에 떠 있어서, 끌어서 옮기며 다른 창과 같이 볼 수 있어요(긴 스크롤 캡처는 결과 창으로 열어요).");
             after.Margin = new Thickness(2, 10, 0, 0);
             stack.Children.Add(after);
 

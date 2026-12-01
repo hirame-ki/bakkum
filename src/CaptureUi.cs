@@ -228,12 +228,26 @@ namespace Bakkum
             save = how == "save" || (how == "" && autoSave);
         }
 
+        /// 그 방식으로 찍었을 때 쓸 '찍은 뒤'. 스크롤 캡처는 길어서 화면에 띄워 두기에 맞지 않으니,
+        /// '복사 + 화면에 고정'이어도 복사하고 결과 창을 연다(결과 창의 더 보기에서 고정할 수 있다).
+        internal static string AfterFor(string mode, string after)
+        {
+            return mode == "scroll" && after == "pin" ? "both" : after;
+        }
+
+        /// 알림 영역 메뉴의 '고정한 캡처 모두 닫기' 줄(고정한 것이 없으면 null). 화면 밖으로 밀려나 못 찾는 그림도 여기서 닫는다.
+        internal static string UnpinLabel()
+        {
+            int n = CapturePin.Count;
+            return n > 0 ? "고정한 캡처 모두 닫기 (" + n + "개)" : null;
+        }
+
         /// 찍은 그림을 설정대로 보낸다: 지난 영역 기억 → 최근 목록 → (파일 저장) → (복사) → (결과 창 또는 알림)
         internal static void Deliver(CaptureResult r, CaptureEditor from)
         {
             var s = AppSettings.Current;
             bool copy, edit, save, pin;
-            Plan(r.How, s.CaptureAfter, s.CaptureAutoSave, out copy, out edit, out save, out pin);
+            Plan(r.How, AfterFor(r.Mode, s.CaptureAfter), s.CaptureAutoSave, out copy, out edit, out save, out pin);
             s.CaptureLast = FormatBox(r.Region);
             s.SaveQuietly();
             if (s.CaptureHistory) CaptureStore.Add(r);

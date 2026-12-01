@@ -24,6 +24,14 @@ namespace Bakkum
         /// 16은 배율 100·125·150·175·200%에서 모두 정수 픽셀이라, 창 안의 그림이 화면 픽셀에 딱 맞게 놓인다(14였다면 125%에서 반 픽셀 밀린다).
         const double Pad = 16, Edge = 2;
         const double MinZoom = 0.1, MaxZoom = 6, ZoomStep = 1.1;
+        /// 화면에 맞추느라 줄여 띄울 때의 가장 작은 배율(이어 붙인 아주 긴 그림)
+        const double LeastFit = 0.02;
+        /// 키웠을 때 그림이 차지할 수 있는 화면 픽셀 수(1,200만 = 4000 × 3000). 투명한 창은 창 크기만큼 메모리를 쓰고
+        /// 그래픽 카드 없이 그려서, 큰 그림을 여러 배로 키우면 낮은 사양 PC에서 버벅이거나 멈춘다.
+        const double MostPixels = 12000000;
+        /// 방향키·크기 바꾸기로 화면 밖으로 다 나가 버리지 않게 화면 안에 남기는 길이(창 좌표)
+        const double KeepIn = 32;
+        /// 띄운 창들. 바꾸는 것은 UI 스레드뿐이고, 고르기 화면이 창을 찾을 때(PictureOf)는 다른 스레드일 수 있어 잠그고 읽는다.
         static readonly List<CapturePin> pins = new List<CapturePin>();
         /// 쓰는 법은 프로그램을 켠 뒤 처음 고정할 때 한 번만 알려 준다
         static bool hinted;
@@ -44,9 +52,14 @@ namespace Bakkum
         readonly DispatcherTimer tagTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
         double zoom = 1;
         bool preview;
+        /// 창 손잡이와 창 크기(창 좌표). PictureOf가 다른 스레드에서 읽을 수 있게 따로 적어 둔다.
+        IntPtr handle = IntPtr.Zero;
+        double winW, winH;
 
         /// 시험용: 클립보드에 넣는 대신 부른다
         internal static Func<BitmapSource, bool> CopyHookForTest;
+        /// 시험용: 모든 모니터를 아우른 네모(창 좌표) 대신 쓴다
+        internal static Rect? ScreenForTest;
 
         public static int Count
         {
@@ -91,6 +104,29 @@ namespace Bakkum
             foreach (var p in pins.ToArray()) p.Close();
         }
 
+        /// 고르기 화면이 창을 찾을 때 쓴다: 고정한 그림의 창이면 그림자 자리를 뺀 그림만의 자리(실제 픽셀)를 주고, 아니면 null.
+        /// 그래서 고정한 그림에 마우스를 올리면 그림만 잡히고, 다시 찍으면 그 그림 그대로다.
+        /// window는 그 창의 자리(실제 픽셀). 창 크기에 대한 비율로 셈해서 배율이 다른 모니터로 옮긴 뒤에도 맞는다.
+        internal static Box? PictureOf(IntPtr hwnd, Box window)
+        {
+            double w = 0, h = 0;
+            lock (pins)
+            {
+                foreach (var p in pins)
+                {
+                    if (p.handle != hwnd) continue;
+                    w = p.winW;
+                    h = p.winH;
+                    break;
+                }
+            }
+            if (w <= Pad * 2 || h <= Pad * 2) return null;
+            int dx = (int)Math.Round(window.Width * Pad / w), dy = (int)Math.Round(window.Height * Pad / h);
+            var inner = new Box(window.X + dx, window.Y + dy, window.Width - dx * 2, window.Height - dy * 2);
+            if (inner.Width <= 0 || inner.Height <= 0) return null;
+            return inner;
+        }
+
         /// 그림 확인용(화면에 띄우지 않는다). state: plain · hover(닫기 단추가 보임) · hint(쓰는 법 꼬리표)
         public static Window Preview(string state)
         {
@@ -123,6 +159,8 @@ namespace Bakkum
             Top = place.Y - Pad;
             Width = place.Width + Pad * 2;
             Height = place.Height + Pad * 2;
+            winW = Width;
+            winH = Height;
             Title = "고정한 캡처 · " + AppInfo.Name;
             FontFamily = Theme.Font;
             Cursor = Cursors.SizeAll;
@@ -188,7 +226,7 @@ namespace Bakkum
             Content = root;
             if (preview) return;
 
-            pins.Add(this);
+            lock (pins) pins.Add(this);
             closeButton.Click += delegate { Close(); };
             tagTimer.Tick += delegate
             {
@@ -222,6 +260,7 @@ namespace Bakkum
                 // Alt+Tab 목록에 나오지 않게(창이 여럿 떠도 목록을 어지럽히지 않는다)
                 IntPtr h = new WindowInteropHelper(this).Handle;
                 SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x00000080);
+                lock (pins) handle = h;
             };
             Loaded += delegate
             {
@@ -232,17 +271,70 @@ namespace Bakkum
             Closed += delegate
             {
                 tagTimer.Stop();
-                pins.Remove(this);
+                lock (pins) pins.Remove(this);
             };
         }
 
-        /// 화면보다 크면 화면의 90% 안에 들어오게 줄이고, 화면 밖으로 나가면 안으로 민다
+        /// 화면보다 크면 화면의 90% 안에 들어오게 줄이고(아주 긴 그림도 다 보이게), 화면 밖으로 나가면 안으로 민다
         void FitInto(Rect screen)
         {
-            double fit = Math.Min(1, Math.Min(screen.Width * 0.9 / baseW, screen.Height * 0.9 / baseH));
-            if (fit < 1) ApplyZoom(Math.Max(MinZoom, fit));
+            double fit = Math.Min(Home(), Math.Min(screen.Width * 0.9 / baseW, screen.Height * 0.9 / baseH));
+            if (fit < 1) ApplyZoom(Math.Max(LeastFit, fit));
             double w = baseW * zoom, h = baseH * zoom;
             double x = Math.Max(screen.X, Math.Min(screen.Right - w, Left + Pad)), y = Math.Max(screen.Y, Math.Min(screen.Bottom - h, Top + Pad));
+            Left = x - Pad;
+            Top = y - Pad;
+        }
+
+        /// 가장 크게 키울 수 있는 배율: 6배까지, 그리고 그림이 화면 픽셀 MostPixels개를 넘지 않는 데까지
+        double Most()
+        {
+            double pixels = baseW * scale * baseH * scale;
+            return Math.Min(MaxZoom, Math.Sqrt(MostPixels / Math.Max(1, pixels)));
+        }
+
+        /// '원래 크기'로 돌아갈 때의 배율: 1(그림 한 픽셀 = 화면 한 픽셀). 그림이 MostPixels보다 크면 띄울 수 있는 가장 큰 배율.
+        double Home()
+        {
+            return Math.Min(1, Most());
+        }
+
+        static Rect WholeScreen()
+        {
+            Rect? t = ScreenForTest;
+            if (t != null) return t.Value;
+            return new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        }
+
+        /// 그림이 화면(모든 모니터를 아우른 네모)에 KeepIn만큼은 걸쳐 있는지
+        bool Reachable()
+        {
+            double w = baseW * zoom, h = baseH * zoom, keep = Math.Min(KeepIn, Math.Min(w, h));
+            double x = Left + Pad, y = Top + Pad;
+            Rect v = WholeScreen();
+            return x + w >= v.X + keep - 0.001 && x <= v.Right - keep + 0.001 && y + h >= v.Y + keep - 0.001 && y <= v.Bottom - keep + 0.001;
+        }
+
+        /// 방향키로 옮긴다. 화면에 걸쳐 있던 그림이 화면 밖으로 다 나가게 되는 걸음은 딛지 않는다(마우스로 다시 잡을 수 없게 된다).
+        void Nudge(double dx, double dy)
+        {
+            double left = Left, top = Top;
+            bool was = Reachable();
+            Left = left + dx;
+            Top = top + dy;
+            if (was && !Reachable())
+            {
+                Left = left;
+                Top = top;
+            }
+        }
+
+        /// 화면 밖으로 나갔으면 KeepIn만큼 걸치게 안으로 민다
+        void PullIn()
+        {
+            double w = baseW * zoom, h = baseH * zoom, keep = Math.Min(KeepIn, Math.Min(w, h));
+            Rect v = WholeScreen();
+            double x = Math.Max(v.X + keep - w, Math.Min(v.Right - keep, Left + Pad)), y = Math.Max(v.Y + keep - h, Math.Min(v.Bottom - keep, Top + Pad));
             Left = x - Pad;
             Top = y - Pad;
         }
@@ -295,10 +387,10 @@ namespace Bakkum
                 case Key.E:
                     OpenEditor();
                     return true;
-                case Key.Left: Left -= step; return true;
-                case Key.Right: Left += step; return true;
-                case Key.Up: Top -= step; return true;
-                case Key.Down: Top += step; return true;
+                case Key.Left: Nudge(-step, 0); return true;
+                case Key.Right: Nudge(step, 0); return true;
+                case Key.Up: Nudge(0, -step); return true;
+                case Key.Down: Nudge(0, step); return true;
                 case Key.OemPlus:
                 case Key.Add:
                     SetZoom(zoom * ZoomStep, null);
@@ -318,16 +410,18 @@ namespace Bakkum
         void Reset()
         {
             SetOpacity(1);
-            SetZoom(1, null);
+            SetZoom(Home(), null);
         }
 
         /// anchor(창 안의 점, 없으면 그림 가운데) 아래의 그림 자리가 그대로 남게 크기를 바꾼다
         void SetZoom(double z, Point? anchor)
         {
-            // 그림의 짧은 변이 24(창 좌표)보다 작아지지 않게
-            double least = Math.Max(MinZoom, 24 / Math.Min(baseW, baseH));
-            z = Math.Max(Math.Min(least, 1), Math.Min(MaxZoom, z));
-            if (Math.Abs(z - 1) < 0.04) z = 1;
+            double most = Most();
+            // 그림의 짧은 변이 24(창 좌표)보다 작아지지 않게. 화면에 맞추느라 이미 그보다 작게 띄운 긴 그림은 지금보다 작아지지만 않게 한다.
+            double least = Math.Min(Math.Min(Math.Max(MinZoom, 24 / Math.Min(baseW, baseH)), 1), Math.Min(zoom, most));
+            z = Math.Max(least, Math.Min(most, z));
+            if (Math.Abs(z - 1) < 0.04 && least <= 1 && most >= 1) z = 1;
+            bool was = Reachable();
             double oldW = baseW * zoom, oldH = baseH * zoom;
             Point a = anchor ?? new Point(Pad + oldW / 2, Pad + oldH / 2);
             double fx = Math.Max(0, Math.Min(1, (a.X - Pad) / oldW)), fy = Math.Max(0, Math.Min(1, (a.Y - Pad) / oldH));
@@ -335,6 +429,8 @@ namespace Bakkum
             ApplyZoom(z);
             Left = keepX - Pad - fx * baseW * zoom;
             Top = keepY - Pad - fy * baseH * zoom;
+            // 화면 가장자리에 걸쳐 있던 그림을 줄이면 화면 밖으로 다 나갈 수 있다
+            if (was && !Reachable()) PullIn();
             Say(Math.Round(zoom * 100).ToString(CultureInfo.InvariantCulture) + "%");
         }
 
@@ -343,6 +439,8 @@ namespace Bakkum
             zoom = z;
             Width = baseW * zoom + Pad * 2;
             Height = baseH * zoom + Pad * 2;
+            winW = Width;
+            winH = Height;
             // 원래 크기에서는 픽셀 그대로, 키우거나 줄였을 때는 부드럽게
             RenderOptions.SetBitmapScalingMode(picture, zoom == 1 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
         }
@@ -416,7 +514,7 @@ namespace Bakkum
                 new CapMenuItem { Text = "캡처 폴더에 저장", Glyph = "save", Key = "Ctrl+S", Run = SaveNow },
                 new CapMenuItem { Text = "결과 창에서 손질", Glyph = "capture", Key = "E", Run = OpenEditor },
                 null,
-                new CapMenuItem { Text = "원래 크기·불투명으로", Glyph = "reset", Key = "1", Enabled = zoom != 1 || Opacity < 0.999, Run = Reset }
+                new CapMenuItem { Text = "원래 크기·불투명으로", Glyph = "reset", Key = "1", Enabled = Math.Abs(zoom - Home()) > 0.0005 || Opacity < 0.999, Run = Reset }
             };
             foreach (int p in new[] { 100, 70, 40 })
             {
