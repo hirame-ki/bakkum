@@ -251,6 +251,11 @@ namespace Bakkum
             s.CaptureLast = FormatBox(r.Region);
             s.SaveQuietly();
             if (s.CaptureHistory) CaptureStore.Add(r);
+            if (r.How == "text")
+            {
+                ReadAndCopy(r, from);
+                return;
+            }
             string saved = null;
             if (save)
             {
@@ -336,6 +341,101 @@ namespace Bakkum
             }
             Log.Write("캡처 복사 실패: 클립보드를 열지 못함");
             return false;
+        }
+
+        /// 시험에서만: 진짜 클립보드 대신 글자를 받을 곳(시험이 사용자의 클립보드를 덮어쓰지 않게)
+        internal static Action<string> TextSink;
+
+        /// 클립보드에 글자로 넣는다
+        internal static bool CopyText(string text)
+        {
+            if (TextSink != null)
+            {
+                TextSink(text);
+                return true;
+            }
+            for (int i = 0; i < 6; i++)
+            {
+                try
+                {
+                    Clipboard.SetDataObject(text ?? "", true);
+                    return true;
+                }
+                catch (ExternalException)
+                {
+                    Thread.Sleep(80);
+                }
+            }
+            Log.Write("글자 복사 실패: 클립보드를 열지 못함");
+            return false;
+        }
+
+        /// 오래 걸리는 일(글자 읽기·얼굴 찾기)을 다른 스레드에서 하고, 끝나면 화면 스레드에서 done(결과, 오류 문장)을 부른다.
+        /// 오류 문장은 사용자에게 보일 말이다(UserFacingException의 말, 아니면 fallback).
+        internal static void InBackground<T>(Func<T> work, string fallback, Action<T, string> done)
+        {
+            var ui = Dispatcher.CurrentDispatcher;
+            var t = new Thread(delegate ()
+            {
+                T result = default(T);
+                string error = null;
+                try
+                {
+                    result = work();
+                }
+                catch (UserFacingException ex)
+                {
+                    error = ex.Message;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("캡처 뒤 작업 실패: " + ex.GetType().Name + " 0x" + ex.HResult.ToString("X8"));
+                    error = fallback;
+                }
+                ui.BeginInvoke(new Action(delegate { done(result, error); }));
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            });
+            t.IsBackground = true;
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+        }
+
+        /// 고르기 화면의 [글자]: 찍은 곳의 글자를 읽어 바로 복사한다(그림은 복사하지 않는다)
+        static void ReadAndCopy(CaptureResult r, CaptureEditor from)
+        {
+            var img = r.Image;
+            Toast.ShowMessage("글자를 읽는 중이에요", r.Region.Width + " × " + r.Region.Height, false);
+            InBackground(delegate { return CaptureRead.TextOf(CaptureRead.Lines(img)); }, "글자를 읽지 못했어요. 다시 해 주세요.", delegate (string text, string error)
+            {
+                if (from != null) from.Reveal();
+                if (error != null)
+                {
+                    App.Notify("글자 뽑기", error, true);
+                    return;
+                }
+                TextRead(r, text);
+            });
+        }
+
+        /// 읽은 글자를 복사하고 알린다. 복사했으면 true.
+        internal static bool TextRead(CaptureResult r, string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                var shot = r;
+                Toast.ShowOffer("글자를 찾지 못했어요", "글자가 또렷이 보이게 조금 넓게 골라 다시 해 보세요.", "그림 보기", delegate { CaptureEditor.Open(shot, null, false); });
+                return false;
+            }
+            if (!CopyText(text))
+            {
+                App.Notify("글자 뽑기", "다른 프로그램이 클립보드를 쓰고 있어서 복사하지 못했어요. 다시 해 주세요.", true);
+                return false;
+            }
+            string all = text;
+            string first = text.Replace("\r", "").Split('\n')[0].Trim();
+            if (first.Length > 34) first = first.Substring(0, 34) + "…";
+            Toast.ShowOffer("글자 " + CaptureRead.LineCount(text) + "줄을 복사했어요", first + " · Ctrl+V로 붙여 넣으세요.", "고치기", delegate { CaptureTextWindow.Open(null, all, true); });
+            return true;
         }
 
         /// 투명한 곳이 있으면 흰 바탕을 깐다(일반 그림 붙여 넣기는 투명을 모른다)
