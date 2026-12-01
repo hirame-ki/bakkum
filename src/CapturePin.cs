@@ -3,6 +3,8 @@
 // 화면에 고정: 찍은 그림을 화면 맨 위에 띄워 둔다. 끌어서 옮기고, 휠로 키우고 줄이고, 다른 창으로 바꿔도 그대로 떠 있다.
 // 수업 중에 앞 화면의 내용을 띄워 둔 채 다음 화면으로 넘어가거나, 두 자료를 나란히 놓고 볼 때 쓴다.
 // 창 하나가 그림 하나이고, 프로그램을 끄면 함께 닫힌다(다시 켜도 되살리지 않는다).
+// 마우스를 올리면 그림 위쪽에 표시 도구 막대(네모·번호·화살표·펜, 색, 크기, 되돌리기, 모두 지우기)가 뜬다.
+// 도구를 고르면 끌기가 그리기가 되고, 도구를 끄면(다시 누르기·Esc) 지금처럼 끌어서 창을 옮긴다. 표시는 CapInk가 맡는다.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -52,6 +54,27 @@ namespace Bakkum
         readonly DispatcherTimer tagTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
         double zoom = 1;
         bool preview;
+        // ── 표시 ──
+        /// 도구: 이름 · 보이는 이름 · 그림 · 키
+        internal static readonly string[][] Tools =
+        {
+            new[] { "rect", "네모", "square", "R" },
+            new[] { "step", "번호", "step", "N" },
+            new[] { "arrow", "화살표", "arrow", "A" },
+            new[] { "pen", "펜", "pencil", "P" }
+        };
+        readonly CapInk ink;
+        readonly CapInkLayer layer;
+        /// 굵기·번호 크기 다섯 단계 중 지금 것(0~4, 결과 창의 표와 같다)
+        int level = 2;
+        readonly FrameworkElement barCard;
+        readonly Dictionary<string, Button> toolButtons = new Dictionary<string, Button>();
+        readonly List<Border> colorDots = new List<Border>();
+        Button sizeButton, undoButton, clearButton;
+        Border sizeDot;
+        Window bar;
+        bool hovered, barHovered;
+        readonly DispatcherTimer barTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         /// 창 손잡이와 창 크기(창 좌표). PictureOf가 다른 스레드에서 읽을 수 있게 따로 적어 둔다.
         IntPtr handle = IntPtr.Zero;
         double winW, winH;
@@ -127,7 +150,7 @@ namespace Bakkum
             return inner;
         }
 
-        /// 그림 확인용(화면에 띄우지 않는다). state: plain · hover(닫기 단추가 보임) · hint(쓰는 법 꼬리표)
+        /// 그림 확인용(화면에 띄우지 않는다). state: plain · hover(닫기 단추가 보임) · hint(쓰는 법 꼬리표) · tools(도구 막대 + 표시)
         public static Window Preview(string state)
         {
             var desk = CaptureUi.DemoDesk();
@@ -135,7 +158,58 @@ namespace Bakkum
             var pin = new CapturePin(desk.Crop(box), new DateTime(2026, 12, 1, 14, 5, 32), "가정통신문 초안 - 메모장", new Rect(0, 0, box.Width / 1.5, box.Height / 1.5), 1.5, true);
             if (state == "hover") pin.closeButton.Visibility = Visibility.Visible;
             if (state == "hint") pin.Say("끌어서 옮기기 · 휠로 크게·작게 · 오른쪽 클릭으로 메뉴");
+            if (state == "tools") return pin.ToolsPreview();
             return pin;
+        }
+
+        /// 도구 막대가 뜬 모습: 네모 도구를 켜고 네모 · 번호 1·2 · 화살표를 얹은 뒤 네모를 고른 상태
+        Window ToolsPreview()
+        {
+            closeButton.Visibility = Visibility.Visible;
+            SetTool("rect");
+            ink.Tool = "rect";
+            ink.Press(new Point(24, 70), Tol);
+            ink.DragTo(new Point(330, 196), false);
+            ink.Release(new Point(330, 196));
+            var keep = ink.Selected;
+            ink.Tool = "step";
+            ink.Size = SizeFor(CapKind.Step);
+            ink.Press(new Point(372, 96), Tol);
+            ink.Release(new Point(372, 96));
+            ink.Press(new Point(600, 150), Tol);
+            ink.Release(new Point(600, 150));
+            ink.Tool = "arrow";
+            ink.Size = SizeFor(CapKind.Arrow);
+            ink.Rgb = CaptureEditor.Palette[4];
+            ink.Press(new Point(660, 270), Tol);
+            ink.DragTo(new Point(450, 200), false);
+            ink.Release(new Point(450, 200));
+            ink.Tool = "rect";
+            ink.Rgb = CaptureEditor.Palette[0];
+            ink.Size = SizeFor(CapKind.Rect);
+            ink.Selected = keep;
+            InkChanged();
+            var root = (FrameworkElement)Content;
+            Content = null;
+            // 창에서 떼어 내면 창 크기가 없어지므로 고정 창 크기 그대로 둔다
+            root.Width = Width;
+            root.Height = Height;
+            root.HorizontalAlignment = HorizontalAlignment.Left;
+            // 막대 카드의 아래 끝이 그림 테두리 위 6점에 오게(그림자 자리만큼 겹쳐 놓는다)
+            var top = new Border { Child = barCard, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(Pad - Edge - BarShade, 0, 0, -(BarShade + Pad - Edge - 6)) };
+            var host = new StackPanel { Margin = new Thickness(14) };
+            host.Children.Add(top);
+            host.Children.Add(root);
+            return new Window
+            {
+                WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
+                SizeToContent = SizeToContent.WidthAndHeight,
+                Background = Theme.Desk,
+                FontFamily = Theme.Font,
+                Title = "고정한 캡처 · " + AppInfo.Name,
+                Content = host
+            };
         }
 
         CapturePin(BitmapSource img, DateTime when, string name, Rect place, double dpi, bool forPreview)
@@ -179,13 +253,19 @@ namespace Bakkum
             // 테두리는 그림 바깥에 두른다(그림의 가장자리 픽셀을 가리지 않는다)
             picture = new Image { Source = img, Stretch = Stretch.Fill };
             RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.NearestNeighbor);
+            ink = new CapInk(img.PixelWidth, img.PixelHeight);
+            ink.Size = SizeFor(CapKind.Rect);
+            layer = new CapInkLayer { Ink = ink, IsHitTestVisible = false };
+            var stage = new Grid();
+            stage.Children.Add(picture);
+            stage.Children.Add(layer);
             var frame = new Border
             {
                 Margin = new Thickness(Pad - Edge),
                 BorderBrush = hue.VividBrush,
                 BorderThickness = new Thickness(Edge),
                 Background = Theme.Sheet,
-                Child = picture
+                Child = stage
             };
             closeButton = new Button
             {
@@ -224,18 +304,62 @@ namespace Bakkum
             root.Children.Add(closeButton);
             root.Children.Add(tag);
             Content = root;
+            barCard = BuildBar();
+            RefreshBar();
             if (preview) return;
 
             lock (pins) pins.Add(this);
+            barTimer.Tick += delegate
+            {
+                barTimer.Stop();
+                if (!hovered && !barHovered && ink.Tool == "") HideBar();
+            };
             closeButton.Click += delegate { Close(); };
             tagTimer.Tick += delegate
             {
                 tagTimer.Stop();
                 tag.Visibility = Visibility.Collapsed;
             };
-            MouseEnter += delegate { closeButton.Visibility = Visibility.Visible; };
-            MouseLeave += delegate { closeButton.Visibility = Visibility.Collapsed; };
+            MouseEnter += delegate
+            {
+                closeButton.Visibility = Visibility.Visible;
+                hovered = true;
+                ShowBar();
+            };
+            MouseLeave += delegate
+            {
+                closeButton.Visibility = Visibility.Collapsed;
+                hovered = false;
+                barTimer.Stop();
+                barTimer.Start();
+            };
             MouseLeftButtonDown += OnPress;
+            MouseMove += delegate (object s, MouseEventArgs e)
+            {
+                Point at = ImageAt(e);
+                if (ink.Busy)
+                {
+                    if (e.LeftButton != MouseButtonState.Pressed) ReleaseAt(at);
+                    else DragAt(at, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+                    return;
+                }
+                UpdateCursor(at);
+            };
+            MouseLeftButtonUp += delegate (object s, MouseButtonEventArgs e)
+            {
+                if (!ink.Busy) return;
+                ReleaseAt(ImageAt(e));
+                if (IsMouseCaptured) ReleaseMouseCapture();
+                e.Handled = true;
+            };
+            LostMouseCapture += delegate
+            {
+                if (!ink.Busy) return;
+                ink.Cancel();
+                InkChanged();
+            };
+            LocationChanged += delegate { PlaceBar(); };
+            SizeChanged += delegate { PlaceBar(); };
             MouseDown += delegate (object s, MouseButtonEventArgs e)
             {
                 if (e.ChangedButton == MouseButton.Middle) Close();
@@ -266,11 +390,13 @@ namespace Bakkum
             {
                 if (hinted) return;
                 hinted = true;
-                Say("끌어서 옮기기 · 휠로 크게·작게 · 오른쪽 클릭으로 메뉴", 3.2);
+                Say("끌어서 옮기기 · 휠로 크게·작게 · 위 막대로 그리기 · 오른쪽 클릭으로 메뉴", 3.6);
             };
             Closed += delegate
             {
                 tagTimer.Stop();
+                barTimer.Stop();
+                if (bar != null) bar.Close();
                 lock (pins) pins.Remove(this);
             };
         }
@@ -343,6 +469,14 @@ namespace Bakkum
 
         void OnPress(object sender, MouseButtonEventArgs e)
         {
+            if (ink.Tool != "")
+            {
+                // 도구가 켜져 있으면 끌기 = 그리기(두 번 누르기도 그리기로 받는다)
+                PressAt(ImageAt(e));
+                if (ink.Busy) CaptureMouse();
+                e.Handled = true;
+                return;
+            }
             if (e.ClickCount >= 2)
             {
                 // 두 번 누르기: 원래 크기·불투명으로
@@ -370,11 +504,45 @@ namespace Bakkum
             bool ctrl = (m & ModifierKeys.Control) != 0, shift = (m & ModifierKeys.Shift) != 0;
             // 방향키 한 번 = 화면 한 픽셀(Shift는 열 픽셀)
             double step = (shift ? 10 : 1) / scale;
+            if (!ctrl)
+            {
+                foreach (var t in Tools)
+                {
+                    if (k.ToString() != t[3]) continue;
+                    SetTool(t[0]);
+                    return true;
+                }
+            }
             switch (k)
             {
                 case Key.Escape:
-                case Key.Delete:
+                    // 끄는 중이면 끌기만, 도구가 켜져 있으면 도구만 끈다. 아무것도 없을 때 닫는다.
+                    if (ink.Busy)
+                    {
+                        if (IsMouseCaptured) ReleaseMouseCapture();
+                        ink.Cancel();
+                        InkChanged();
+                        return true;
+                    }
+                    if (ink.Tool != "")
+                    {
+                        SetTool("");
+                        return true;
+                    }
                     Close();
+                    return true;
+                case Key.Delete:
+                    // 고른 표시가 있으면 그 표시만 지운다
+                    if (ink.DeleteSelected())
+                    {
+                        InkChanged();
+                        return true;
+                    }
+                    Close();
+                    return true;
+                case Key.Z:
+                    if (!ctrl) return false;
+                    UndoMarks();
                     return true;
                 case Key.C:
                     if (!ctrl) return false;
@@ -473,7 +641,8 @@ namespace Bakkum
         void CopyNow()
         {
             var hook = CopyHookForTest;
-            bool ok = hook != null ? hook(image) : CaptureUi.Copy(image);
+            var img = Output();
+            bool ok = hook != null ? hook(img) : CaptureUi.Copy(img);
             Say(ok ? "복사했어요" : "복사하지 못했어요", 1.6);
         }
 
@@ -481,7 +650,7 @@ namespace Bakkum
         {
             try
             {
-                string path = CaptureUi.SaveToFolder(image, time);
+                string path = CaptureUi.SaveToFolder(Output(), time);
                 Say("캡처 폴더에 저장했어요", 1.8);
                 LastSavedForTest = path;
             }
@@ -492,18 +661,30 @@ namespace Bakkum
             }
         }
 
-        void OpenEditor()
+        /// 복사·저장할 그림: 표시가 있으면 얹어서(결과 창과 같은 그리기), 없으면 찍은 그대로
+        BitmapSource Output()
         {
-            var r = new CaptureResult
+            return ink.HasMarks ? CapPaint.Render(image, ink.State, null) : image;
+        }
+
+        /// 결과 창으로 보낼 것: 찍은 그림 + 고칠 수 있는 표시 그대로
+        internal CaptureResult ForEditor()
+        {
+            return new CaptureResult
             {
                 Image = image,
                 Region = new Box((int)Math.Round((Left + Pad) * scale), (int)Math.Round((Top + Pad) * scale), image.PixelWidth, image.PixelHeight),
                 Title = title,
                 Time = time,
                 Mode = "pin",
-                Scale = scale
+                Scale = scale,
+                Marks = ink.HasMarks ? ink.State.Copy() : null
             };
-            CaptureEditor.Open(r, null, false);
+        }
+
+        void OpenEditor()
+        {
+            CaptureEditor.Open(ForEditor(), null, false);
         }
 
         List<CapMenuItem> MenuItems()
@@ -522,6 +703,8 @@ namespace Bakkum
                 items.Add(new CapMenuItem { Text = p == 100 ? "불투명" : "비쳐 보이게 " + (100 - p) + "%", Check = Math.Abs(Opacity * 100 - p) < 0.5, Run = delegate { SetOpacity(pc / 100.0); } });
             }
             items.Add(null);
+            // 표시가 있을 때만
+            if (ink.HasMarks) items.Add(new CapMenuItem { Text = "표시 모두 지우기", Glyph = "trash", Run = ClearMarks });
             items.Add(new CapMenuItem { Text = "닫기", Glyph = "close", Key = "Esc", Run = Close });
             if (pins.Count > 1) items.Add(new CapMenuItem { Text = "고정한 것 모두 닫기 (" + pins.Count + "개)", Glyph = "trash", Run = CloseAll });
             return items;
@@ -530,6 +713,350 @@ namespace Bakkum
         void ShowMenu()
         {
             CapMenu.Show(this, MenuItems(), true);
+        }
+
+        // ── 표시 ──
+
+        /// 그 종류의 지금 굵기·번호 지름(그림 픽셀). 결과 창처럼 찍은 화면의 배율만큼 키운다.
+        double SizeFor(CapKind k)
+        {
+            var table = k == CapKind.Step ? CaptureEditor.StepSizes : CaptureEditor.LineSizes;
+            double mark = Math.Max(1, Math.Min(3, scale));
+            return Math.Round(table[Math.Max(0, Math.Min(table.Length - 1, level))] * mark * 2) / 2;
+        }
+
+        /// 마우스 자리 → 그림 픽셀
+        Point ImageAt(MouseEventArgs e)
+        {
+            Point q = e.GetPosition(picture);
+            return new Point(q.X * scale / zoom, q.Y * scale / zoom);
+        }
+
+        /// 화면 8점이 그림 몇 픽셀인지(손잡이·표시를 잡는 너비)
+        double Tol
+        {
+            get { return 8 * scale / zoom; }
+        }
+
+        /// 그림 위 p(그림 픽셀)를 눌렀다(자동 시험도 이 길로 누른다)
+        internal void PressAt(Point p)
+        {
+            // 도구가 꺼져 있으면 누르기는 창 옮기기다(그림에는 아무것도 하지 않는다)
+            if (ink.Tool == "") return;
+            ink.Press(p, Tol);
+            InkChanged();
+        }
+
+        internal void DragAt(Point p, bool shift)
+        {
+            ink.DragTo(p, shift);
+            layer.InvalidateVisual();
+        }
+
+        internal void ReleaseAt(Point p)
+        {
+            ink.Release(p);
+            InkChanged();
+        }
+
+        void UpdateCursor(Point at)
+        {
+            if (ink.Tool == "")
+            {
+                Cursor = Cursors.SizeAll;
+                return;
+            }
+            int h = ink.HandleAt(at, Tol);
+            if (h >= 0) Cursor = ink.Selected.TwoPoint ? Cursors.SizeAll : (h == 0 || h == 4 ? Cursors.SizeNWSE : h == 2 || h == 6 ? Cursors.SizeNESW : h == 1 || h == 5 ? Cursors.SizeNS : Cursors.SizeWE);
+            else Cursor = ink.MarkAt(at, Tol) != null ? Cursors.SizeAll : Cursors.Cross;
+        }
+
+        /// 도구를 켠다. 켜 있는 도구를 다시 고르거나 ""이면 끈다(끌기가 다시 창 옮기기가 된다).
+        internal void SetTool(string t)
+        {
+            if (ink.Busy) ink.Cancel();
+            if (t == ink.Tool) t = "";
+            ink.Tool = t ?? "";
+            ink.Size = SizeFor(CapInk.KindOf(ink.Tool));
+            if (ink.Tool == "") ink.Selected = null;
+            Cursor = ink.Tool == "" ? Cursors.SizeAll : Cursors.Cross;
+            InkChanged();
+            if (ink.Tool != "") ShowBar();
+            else if (!hovered && !barHovered) HideBar();
+        }
+
+        void SetColor(uint rgb)
+        {
+            ink.Rgb = rgb;
+            ink.ChangeSelected(delegate (CapMark m) { m.Rgb = rgb; });
+            InkChanged();
+        }
+
+        /// 크기 단추: 누를 때마다 한 단계 크게(다섯째 다음은 첫째)
+        void NextSize()
+        {
+            level = (level + 1) % CaptureEditor.LineSizes.Length;
+            ink.Size = SizeFor(CapInk.KindOf(ink.Tool));
+            ink.ChangeSelected(delegate (CapMark m) { m.Size = SizeFor(m.Kind); });
+            InkChanged();
+            Say("크기 " + (level + 1) + " / " + CaptureEditor.LineSizes.Length);
+        }
+
+        void UndoMarks()
+        {
+            if (ink.Undo()) Say("되돌렸어요");
+            InkChanged();
+        }
+
+        void ClearMarks()
+        {
+            if (ink.Clear()) Say("표시를 모두 지웠어요 · Ctrl+Z로 되돌려요", 1.8);
+            InkChanged();
+        }
+
+        void InkChanged()
+        {
+            layer.InvalidateVisual();
+            RefreshBar();
+        }
+
+        // ── 도구 막대 ──
+
+        Button BarButton(string glyph, string tip, Action run)
+        {
+            var b = new Button
+            {
+                Style = Theme.GetStyle("Quiet"),
+                Width = 34,
+                Height = 34,
+                Padding = new Thickness(0),
+                Margin = new Thickness(1, 0, 1, 0),
+                Focusable = false,
+                Cursor = Cursors.Arrow,
+                ToolTip = tip,
+                Content = Theme.Glyph(glyph, 18, Theme.Ink, 2)
+            };
+            System.Windows.Automation.AutomationProperties.SetName(b, tip);
+            b.Click += delegate
+            {
+                run();
+                // 막대를 누른 뒤에도 Esc·Ctrl+Z가 이 그림으로 가게
+                if (!preview && !IsActive) Activate();
+            };
+            return b;
+        }
+
+        static Border Divider()
+        {
+            return new Border { Width = 1, Height = 22, Margin = new Thickness(6, 0, 6, 0), Background = Theme.Line2, VerticalAlignment = VerticalAlignment.Center };
+        }
+
+        /// 그림 위쪽에 뜨는 막대: 도구 넷 | 색 여덟 | 크기 | 되돌리기 · 모두 지우기
+        FrameworkElement BuildBar()
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var t in Tools)
+            {
+                string id = t[0];
+                var b = BarButton(t[2], t[1] + " (" + t[3] + ")", delegate { SetTool(id); });
+                toolButtons[id] = b;
+                row.Children.Add(b);
+            }
+            row.Children.Add(Divider());
+            foreach (uint c in CaptureEditor.Palette)
+            {
+                uint rgb = c;
+                var dot = new Border
+                {
+                    Width = 22,
+                    Height = 22,
+                    CornerRadius = new CornerRadius(11),
+                    Margin = new Thickness(2, 0, 2, 0),
+                    BorderThickness = new Thickness(2),
+                    Cursor = Cursors.Hand,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Tag = rgb,
+                    Child = new Border { Margin = new Thickness(2), CornerRadius = new CornerRadius(7), Background = CapPaint.BrushOf(CapPaint.ColorOf(rgb)), BorderBrush = Theme.Line2, BorderThickness = new Thickness(rgb == 0xFFFFFF ? 1 : 0) }
+                };
+                dot.MouseLeftButtonDown += delegate (object s, MouseButtonEventArgs e)
+                {
+                    SetColor(rgb);
+                    if (!preview && !IsActive) Activate();
+                    e.Handled = true;
+                };
+                colorDots.Add(dot);
+                row.Children.Add(dot);
+            }
+            row.Children.Add(Divider());
+            sizeDot = new Border { Background = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            sizeButton = new Button
+            {
+                Style = Theme.GetStyle("Quiet"),
+                Width = 34,
+                Height = 34,
+                Padding = new Thickness(0),
+                Margin = new Thickness(1, 0, 1, 0),
+                Focusable = false,
+                Cursor = Cursors.Arrow,
+                ToolTip = "굵기·크기 (누를 때마다 한 단계씩)",
+                Content = new Grid { Width = 20, Height = 20, Children = { sizeDot } }
+            };
+            System.Windows.Automation.AutomationProperties.SetName(sizeButton, "굵기·크기");
+            sizeButton.Click += delegate
+            {
+                NextSize();
+                if (!preview && !IsActive) Activate();
+            };
+            row.Children.Add(sizeButton);
+            row.Children.Add(Divider());
+            undoButton = BarButton("undo", "되돌리기 (Ctrl+Z)", UndoMarks);
+            clearButton = BarButton("trash", "표시 모두 지우기", ClearMarks);
+            row.Children.Add(undoButton);
+            row.Children.Add(clearButton);
+            var card = new Border
+            {
+                Background = Theme.Sheet,
+                BorderBrush = Theme.Line2,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(6, 5, 6, 5),
+                Margin = new Thickness(BarShade),
+                Effect = Theme.Shadow(Theme.InkColor, 14, 3, 0.18),
+                Child = row
+            };
+            TextOptions.SetTextFormattingMode(card, TextFormattingMode.Display);
+            return card;
+        }
+
+        /// 막대 둘레의 그림자 자리(창 좌표)
+        const double BarShade = 10;
+
+        void RefreshBar()
+        {
+            if (barCard == null) return;
+            var hue = Theme.HueOf("record");
+            foreach (var kv in toolButtons)
+            {
+                bool on = kv.Key == ink.Tool;
+                kv.Value.Background = on ? hue.VividBrush : Brushes.Transparent;
+            }
+            uint cur = ink.Selected != null ? ink.Selected.Rgb : ink.Rgb;
+            foreach (var d in colorDots) d.BorderBrush = (uint)d.Tag == cur ? Theme.Ink : Brushes.Transparent;
+            double s = Math.Min(18, 5 + level * 3);
+            sizeDot.Width = sizeDot.Height = s;
+            sizeDot.CornerRadius = new CornerRadius(s / 2);
+            undoButton.IsEnabled = ink.UndoCount > 0;
+            clearButton.IsEnabled = ink.HasMarks;
+            undoButton.Opacity = undoButton.IsEnabled ? 1 : 0.4;
+            clearButton.Opacity = clearButton.IsEnabled ? 1 : 0.4;
+        }
+
+        void ShowBar()
+        {
+            barTimer.Stop();
+            if (preview) return;
+            if (bar == null)
+            {
+                bar = new Window
+                {
+                    WindowStyle = WindowStyle.None,
+                    AllowsTransparency = true,
+                    Background = Brushes.Transparent,
+                    ResizeMode = ResizeMode.NoResize,
+                    ShowInTaskbar = false,
+                    ShowActivated = false,
+                    Topmost = true,
+                    SizeToContent = SizeToContent.WidthAndHeight,
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Title = "고정한 캡처 도구 · " + AppInfo.Name,
+                    FontFamily = Theme.Font,
+                    Content = barCard,
+                    Owner = this
+                };
+                bar.SourceInitialized += delegate
+                {
+                    // Alt+Tab 목록에 나오지 않고(0x80), 눌러도 다른 창의 포커스를 빼앗지 않는다(0x08000000)
+                    IntPtr h = new WindowInteropHelper(bar).Handle;
+                    SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x00000080 | 0x08000000);
+                };
+                bar.MouseEnter += delegate
+                {
+                    barHovered = true;
+                    barTimer.Stop();
+                };
+                bar.MouseLeave += delegate
+                {
+                    barHovered = false;
+                    barTimer.Stop();
+                    barTimer.Start();
+                };
+            }
+            PlaceBar();
+            if (!bar.IsVisible) bar.Show();
+            PlaceBar();
+        }
+
+        void HideBar()
+        {
+            barTimer.Stop();
+            if (bar != null && bar.IsVisible) bar.Hide();
+        }
+
+        void PlaceBar()
+        {
+            if (bar == null || preview) return;
+            barCard.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Size want = barCard.DesiredSize;
+            Rect pic = ImageRectForTest;
+            var screens = new List<Rect>();
+            try
+            {
+                if (ScreenForTest != null) screens.Add(ScreenForTest.Value);
+                else foreach (var sc in CaptureDesk.Layout()) screens.Add(sc.Dip);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("고정한 캡처 막대 자리 읽기 실패: " + ex.GetType().Name);
+            }
+            if (screens.Count == 0) screens.Add(WholeScreen());
+            Rect at = BarPlace(new Rect(pic.X - Edge, pic.Y - Edge, pic.Width + Edge * 2, pic.Height + Edge * 2), want, ScreenFor(pic, screens), BarShade);
+            bar.Left = at.X;
+            bar.Top = at.Y;
+        }
+
+        /// 그림 가운데가 있는 모니터(없으면 가장 가까운 모니터). 모니터 여럿·음수 좌표도 그대로 견준다.
+        internal static Rect ScreenFor(Rect pic, IList<Rect> screens)
+        {
+            double cx = pic.X + pic.Width / 2, cy = pic.Y + pic.Height / 2;
+            Rect best = screens[0];
+            double bestD = double.MaxValue;
+            foreach (var s in screens)
+            {
+                double dx = Math.Max(Math.Max(s.Left - cx, 0), cx - s.Right), dy = Math.Max(Math.Max(s.Top - cy, 0), cy - s.Bottom);
+                double d = dx * dx + dy * dy;
+                if (d < bestD)
+                {
+                    bestD = d;
+                    best = s;
+                }
+            }
+            return best;
+        }
+
+        /// 막대 창의 자리(창 좌표, 그림자 자리 shade 포함). 그림 바로 위 → 화면 위에 닿으면 바로 아래 → 그것도 안 되면 그림 안 위쪽.
+        /// 가로는 그림 왼쪽에 맞추되 화면 밖으로 나가지 않게 민다(그림이 막대보다 좁아도, 화면 가장자리에 걸쳐 있어도).
+        internal static Rect BarPlace(Rect pic, Size bar, Rect screen, double shade)
+        {
+            const double gap = 6;
+            double cardH = bar.Height - shade * 2, cardW = bar.Width - shade * 2;
+            double y = pic.Top - gap - cardH;
+            if (y < screen.Top + 2)
+            {
+                y = pic.Bottom + gap;
+                if (y + cardH > screen.Bottom - 2) y = Math.Max(screen.Top, pic.Top) + gap;
+            }
+            double x = Math.Max(screen.Left + 2, Math.Min(screen.Right - 2 - cardW, pic.Left));
+            return new Rect(x - shade, y - shade, bar.Width, bar.Height);
         }
 
         // ── 시험용 ──
@@ -573,6 +1100,59 @@ namespace Bakkum
         internal bool CloseShownForTest
         {
             get { return closeButton.Visibility == Visibility.Visible; }
+        }
+
+        internal CapInk InkForTest
+        {
+            get { return ink; }
+        }
+
+        internal bool BarShownForTest
+        {
+            get { return bar != null && bar.IsVisible; }
+        }
+
+        internal Rect BarRectForTest
+        {
+            get { return bar == null ? Rect.Empty : new Rect(bar.Left, bar.Top, bar.ActualWidth, bar.ActualHeight); }
+        }
+
+        internal BitmapSource OutputForTest()
+        {
+            return Output();
+        }
+
+        /// 막대의 색 동그라미·크기 단추·되돌리기·모두 지우기를 누른 것처럼
+        internal void PickColorForTest(uint rgb)
+        {
+            SetColor(rgb);
+        }
+
+        internal void NextSizeForTest()
+        {
+            NextSize();
+        }
+
+        internal void ClearForTest()
+        {
+            ClearMarks();
+        }
+
+        internal bool UndoEnabledForTest
+        {
+            get { return undoButton.IsEnabled; }
+        }
+
+        internal string ToolOnForTest
+        {
+            get
+            {
+                foreach (var kv in toolButtons)
+                {
+                    if (kv.Value.Background != Brushes.Transparent) return kv.Key;
+                }
+                return "";
+            }
         }
     }
 }
