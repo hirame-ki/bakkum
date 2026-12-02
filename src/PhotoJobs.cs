@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Windows.Media.Imaging;
 
 namespace Bakkum
 {
@@ -19,6 +20,7 @@ namespace Bakkum
                 case "collage": CollageSaveAll(job); break;
                 case "strip": PhotoStripAll(job, files); break;
                 case "report": PhotoReportAll(job, files); break;
+                case "cut": PhotoCutAll(job, files); break;
                 default: throw new UserFacingException("이 일은 창에서 해 주세요.");
             }
         }
@@ -85,6 +87,60 @@ namespace Bakkum
                 if (rows.Any(r => r.Sensitive)) sb.Append("\r\n이 글자 파일을 다른 사람에게 보내면 위 정보도 함께 전해져요.\r\n");
                 Produce(job, Sibling(f, "_사진정보", ".txt"), delegate (string d) { File.WriteAllText(d, sb.ToString(), new UTF8Encoding(true)); });
             });
+        }
+
+        /// 배경 지우기에 넣는 사진의 긴 변 한도. 24MP(6000×4000)까지는 그대로, 더 큰 사진은 줄여서 메모리가 넘치지 않게 한다.
+        internal const int CutLongSide = 6000;
+        /// 시험용: 진짜 모델 대신 '여는' 가짜 엔진. 일마다 한 번 불러 장마다 쓸 함수를 받는다(넣으면 모델을 받지도 확인하지도 않는다).
+        internal static Func<Func<BitmapSource, Func<bool>, BitmapSource>> CutForTest;
+
+        /// 사진마다 가운데 되는 것만 남기고 배경을 투명하게 한 PNG를 원본 옆에 만든다. 모델은 시작 전에 물었고, 없으면 여기서 받는다.
+        /// 모델은 일 하나에 한 번만 열고(못 열면 일 전체를 멈추고 한 번만 알린다), 끝나면 놓는다.
+        static void PhotoCutAll(Job job, List<string> files)
+        {
+            var m = CaptureModels.Cut;
+            Func<bool> stop = delegate { return job.Cancelled; };
+            CaptureCut.Model model = null;
+            Func<BitmapSource, Func<bool>, BitmapSource> run;
+            if (CutForTest != null) run = CutForTest();
+            else
+            {
+                CaptureModels.Prepare(m, job.Report, stop);
+                CaptureModels.CheckMemory(m);
+                job.Report("배경 지우기 모델을 여는 중", -1);
+                model = CaptureCut.Open(CaptureModels.MoreInCapture);
+                var opened = model;
+                run = delegate (BitmapSource img, Func<bool> s) { return CaptureCut.Run(opened, img, s); };
+            }
+            try
+            {
+                EachFile(job, files, "배경 지우는 중", delegate (string f) { CutOne(job, f, run, stop); });
+            }
+            finally
+            {
+                if (model != null) model.Dispose();
+            }
+        }
+
+        static void CutOne(Job job, string f, Func<BitmapSource, Func<bool>, BitmapSource> run, Func<bool> stop)
+        {
+            if (Formats.Ext(f) == ".svg")
+            {
+                job.Note(Util.ShortName(f) + ": SVG는 배경을 지우지 않았어요.");
+                return;
+            }
+            var dec = Imaging.Decoder(f);
+            string fmt = Formats.ImageFormatOf(f);
+            if (dec.Frames.Count > 1 && fmt == "tiff") job.Note(Util.ShortName(f) + ": 여러 쪽짜리 TIFF는 첫 쪽만 배경을 지웠어요.");
+            if (dec.Frames.Count > 1 && fmt == "gif") job.Note(Util.ShortName(f) + ": 움직이는 GIF는 첫 장면만 배경을 지웠어요.");
+            BitmapSource img = Imaging.Upright(dec.Frames[0]);
+            if (Math.Max(img.PixelWidth, img.PixelHeight) > CutLongSide)
+            {
+                img = Imaging.Fit(img, CutLongSide);
+                job.Note(Util.ShortName(f) + ": 사진이 아주 커서 긴 변 " + CutLongSide + "픽셀로 줄여 배경을 지웠어요.");
+            }
+            byte[] data = PhotoRender.Encode(run(img, stop), "png", 0);
+            Produce(job, Sibling(f, "_배경지움", ".png"), delegate (string d) { File.WriteAllBytes(d, data); });
         }
 
         static void PhotoStripAll(Job job, List<string> files)

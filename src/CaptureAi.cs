@@ -122,18 +122,62 @@ namespace Bakkum
             if (Directory.Exists(Folder)) Directory.Delete(Folder, true);
         }
 
-        /// 처음 받기 전에 묻는 글: 받는 곳·원래 모델·라이선스·크기·이어 받기
-        public static string AskBody(CaptureModel m)
+        /// 결과 창 밖(사진 손질)에서 '받은 모델을 지우는 곳'을 말할 때
+        public const string MoreInCapture = "화면 캡처 결과 창의 [더 보기]";
+
+        /// 처음 받기 전에 묻는 글: 받는 곳·원래 모델·라이선스·크기·이어 받기.
+        /// stop: 멈추는 법(결과 창은 Esc, 사진 손질은 알림의 닫기), more: 받은 모델을 지우는 곳
+        public static string AskBody(CaptureModel m, string stop = "Esc를 누르면", string more = "결과 창의 [더 보기]")
         {
             return "처음 한 번만 받아요. 받은 뒤에는 인터넷 없이 이 PC 안에서 돌아가고, 그림은 PC 밖으로 나가지 않아요.\n\n"
                 + "• 받는 곳: " + m.Source + "\n"
                 + "• 원래 모델: " + m.Origin + " (" + m.License + " 라이선스)\n"
                 + "• 크기: 약 " + WhisperModels.Words(m.Size) + "\n"
-                + "• 받다가 Esc를 누르면 멈추고, 다음에 이어서 받아요. 받은 모델은 결과 창의 [더 보기]에서 지울 수 있어요.";
+                + "• 받다가 " + stop + " 멈추고, 다음에 이어서 받아요. 받은 모델은 " + more + "에서 지울 수 있어요.";
         }
 
+        public static string AskTitle(CaptureModel m)
+        {
+            return m.Words.Object + " 받을까요?";
+        }
+
+        /// 시험용: 받을지 묻는 창 대신 답한다
+        internal static Func<CaptureModel, bool> AnswerForTest;
+
+        /// 받지 않은 모델이면 받을지 묻는다(결과 창과 사진 손질이 같은 글로). 받아 두었거나 [받고 …]를 고르면 true.
+        public static bool AskDownload(System.Windows.Window owner, Hue hue, string glyph, CaptureModel m, string title, string stop = "Esc를 누르면", string more = "결과 창의 [더 보기]")
+        {
+            if (Ready(m)) return true;
+            if (AnswerForTest != null) return AnswerForTest(m);
+            return Dialog.Ask(owner, hue, glyph, AskTitle(m), AskBody(m, stop, more), null, "그만두기", "받고 " + title) == 1;
+        }
+
+        /// 받기는 한 번에 하나만(결과 창과 사진 손질이 같은 받던 파일을 함께 쓰지 않게)
+        static readonly object PrepareGate = new object();
+
         /// 받기 → 확인. report(할 일, 0~1). 멈추면 OperationCanceledException(받던 파일은 남겨 두어 다음에 이어 받는다).
+        /// 다른 곳에서 받는 중이면 끝날 때까지 기다리고(기다리는 동안에도 멈출 수 있다), 그사이 다 받았으면 그대로 쓴다.
         public static void Prepare(CaptureModel m, Action<string, double> report, Func<bool> stop)
+        {
+            if (Ready(m)) return;
+            bool told = false;
+            while (!System.Threading.Monitor.TryEnter(PrepareGate, 200))
+            {
+                if (stop()) throw new OperationCanceledException();
+                if (!told) report("다른 곳에서 모델을 받는 중이라 기다려요", 0);
+                told = true;
+            }
+            try
+            {
+                PrepareNow(m, report, stop);
+            }
+            finally
+            {
+                System.Threading.Monitor.Exit(PrepareGate);
+            }
+        }
+
+        static void PrepareNow(CaptureModel m, Action<string, double> report, Func<bool> stop)
         {
             if (Ready(m)) return;
             Directory.CreateDirectory(Folder);
@@ -194,11 +238,12 @@ namespace Bakkum
         }
 
         /// 모델 여는 데 실패했을 때 사용자에게 보일 말
-        internal static UserFacingException OpenFailed(CaptureModel m, Exception ex)
+        /// more: 받은 모델을 지우는 곳(결과 창은 [더 보기])
+        internal static UserFacingException OpenFailed(CaptureModel m, Exception ex, string more = "[더 보기]")
         {
             Log.Write(m.Words.Name + " 열기 실패: " + ex.GetType().Name + " 0x" + ex.HResult.ToString("X8"));
             if (ex is OutOfMemoryException || ex.HResult == unchecked((int)0x8007000E)) return new UserFacingException("메모리가 모자라 " + m.Words.Object + " 열지 못했어요. 다른 프로그램을 닫은 뒤 다시 해 주세요.");
-            return new UserFacingException(m.Words.Object + " 이 PC에서 열지 못했어요. 윈도우가 오래된 판이면 이 기능을 쓸 수 없어요(윈도우 11 권장). 윈도우가 새 판인데도 안 되면 [더 보기]의 [받은 AI 모델 지우기]를 누른 뒤 다시 받아 주세요.");
+            return new UserFacingException(m.Words.Object + " 이 PC에서 열지 못했어요. 윈도우가 오래된 판이면 이 기능을 쓸 수 없어요(윈도우 11 권장). 윈도우가 새 판인데도 안 되면 " + more + "의 [받은 AI 모델 지우기]를 누른 뒤 다시 받아 주세요.");
         }
     }
 
@@ -462,43 +507,89 @@ namespace Bakkum
             return o.ToBitmap();
         }
 
-        /// 배경을 지운 그림(투명한 곳이 있는 BGRA). 모델은 받아 둔 것이어야 한다. 끝나면 모델을 놓는다(메모리를 1GB 넘게 쓴다).
-        public static BitmapSource Run(BitmapSource img, Func<bool> stop)
+        /// 한 번 연 배경 지우기 모델. 여러 장을 돌리고 다 쓰면 놓는다(메모리를 1GB 넘게 쓴다).
+        public sealed class Model : IDisposable
         {
-            if (img.PixelWidth < Smallest || img.PixelHeight < Smallest) throw new UserFacingException("그림이 너무 작아서 배경을 지울 수 없어요.");
-            var m = CaptureModels.Cut;
-            CaptureModels.CheckMemory(m);
-            var b = Bgra.From(img);
-            float[] input = InputFor(b);
-            if (stop()) throw new OperationCanceledException();
-            string path = CaptureModels.PathOf(m);
-            float[] raw = WinRtCall.Mta(delegate
+            internal WinML.LearningModelSession Session;
+            internal string In, Out;
+            /// 받은 모델을 지우는 곳(오류 글에 쓴다)
+            internal string More;
+
+            public void Dispose()
             {
-                WinML.LearningModelSession s = null;
+                var s = Session;
+                Session = null;
+                if (s == null) return;
+                WinRtCall.Mta(delegate
+                {
+                    s.Dispose();
+                    GC.Collect();
+                    return true;
+                });
+            }
+        }
+
+        /// 받아 둔 모델을 연다. 못 열면 UserFacingException. more: 받은 모델을 지우는 곳(오류 글에 쓴다)
+        public static Model Open(string more)
+        {
+            var m = CaptureModels.Cut;
+            string path = CaptureModels.PathOf(m);
+            return WinRtCall.Mta(delegate
+            {
                 try
                 {
-                    string inName, outName;
-                    try
-                    {
-                        s = AiPixels.Open(path, out inName, out outName);
-                    }
-                    catch (Exception ex)
-                    {
-                        throw CaptureModels.OpenFailed(m, ex);
-                    }
-                    return AiPixels.Eval(s, inName, outName, new long[] { 1, 3, Side, Side }, input, (long)Side * Side);
+                    var r = new Model { More = more };
+                    r.Session = AiPixels.Open(path, out r.In, out r.Out);
+                    return r;
                 }
-                finally
+                catch (Exception ex)
                 {
-                    if (s != null) s.Dispose();
                     GC.Collect();
+                    throw CaptureModels.OpenFailed(m, ex, more);
                 }
             });
+        }
+
+        static void CheckSize(BitmapSource img)
+        {
+            if (img.PixelWidth < Smallest || img.PixelHeight < Smallest) throw new UserFacingException("그림이 너무 작아서 배경을 지울 수 없어요.");
+        }
+
+        static float[] Eval(Model model, float[] input)
+        {
+            return WinRtCall.Mta(delegate { return AiPixels.Eval(model.Session, model.In, model.Out, new long[] { 1, 3, Side, Side }, input, (long)Side * Side); });
+        }
+
+        static BitmapSource Finish(Bgra b, float[] raw, Func<bool> stop, string more)
+        {
             if (stop()) throw new OperationCanceledException();
-            if (raw.Length != Side * Side) throw new UserFacingException("배경 지우기 모델 모양이 예상과 달라요. [더 보기]의 [받은 AI 모델 지우기]를 누른 뒤 다시 받아 주세요.");
+            if (raw.Length != Side * Side) throw new UserFacingException("배경 지우기 모델 모양이 예상과 달라요. " + more + "의 [받은 AI 모델 지우기]를 누른 뒤 다시 받아 주세요.");
             var result = Apply(b, MaskFor(raw, b.W, b.H));
             if (result == null) throw new UserFacingException("남길 것을 찾지 못했어요. 사람이나 물건이 또렷이 보이는 그림에서 잘 돼요.");
             return result;
+        }
+
+        /// 연 모델로 한 장(여러 장을 이어서 돌릴 때). 메모리 확인은 부르는 쪽이 모델을 열기 전에 한다.
+        public static BitmapSource Run(Model model, BitmapSource img, Func<bool> stop)
+        {
+            CheckSize(img);
+            var b = Bgra.From(img);
+            float[] input = InputFor(b);
+            if (stop()) throw new OperationCanceledException();
+            return Finish(b, Eval(model, input), stop, model.More);
+        }
+
+        /// 배경을 지운 그림(투명한 곳이 있는 BGRA). 모델은 받아 둔 것이어야 한다. 한 장마다 열고 끝나면 놓는다(결과 창).
+        public static BitmapSource Run(BitmapSource img, Func<bool> stop)
+        {
+            CheckSize(img);
+            CaptureModels.CheckMemory(CaptureModels.Cut);
+            var b = Bgra.From(img);
+            float[] input = InputFor(b);
+            if (stop()) throw new OperationCanceledException();
+            float[] raw;
+            using (var model = Open("[더 보기]")) raw = Eval(model, input);
+            return Finish(b, raw, stop, "[더 보기]");
         }
     }
 
