@@ -38,6 +38,11 @@ namespace Bakkum
         public const string DefaultSmart = "Ctrl+Alt+S";
         public const string DefaultZoom = "Ctrl+Alt+Z";
         public const string DefaultDraw = "Ctrl+Alt+D";
+        /// 대신 말하기(SayWindow) 창을 여닫는 키. 캡처 방식은 아니지만 같은 표에 두어 키가 겹치지 않게 한다.
+        public const string DefaultSay = "Ctrl+Alt+M";
+
+        /// 단축키 표에 둘 수 있는 것 모두: 캡처 방식들 + 대신 말하기
+        public static readonly string[] All = Modes.Concat(new[] { "say" }).ToArray();
 
         /// 설정의 단축키 표에 그 방식이 아예 없을 때 쓰는 키. 화면 확대·그리기는 나중에 생겨서, 예전 설정 파일에는 없다.
         /// 끈 방식은 빈 글로 남으므로(With) '없음'과 '끔'이 섞이지 않는다.
@@ -46,6 +51,7 @@ namespace Bakkum
         {
             if (mode == "zoom") return DefaultZoom;
             if (mode == "draw") return DefaultDraw;
+            if (mode == "say") return DefaultSay;
             if (mode == "smart" && noTable) return DefaultSmart;
             return null;
         }
@@ -118,7 +124,7 @@ namespace Bakkum
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (map != null)
             {
-                foreach (var m in Modes)
+                foreach (var m in All)
                 {
                     string v;
                     if (!map.TryGetValue(m, out v) || string.IsNullOrEmpty(v)) continue;
@@ -128,7 +134,7 @@ namespace Bakkum
                 }
             }
             // 정해 둔 키가 먼저다: 처음 키는 아직 아무 방식도 쓰지 않을 때만 붙인다
-            foreach (var m in Modes)
+            foreach (var m in All)
             {
                 string v;
                 if (map != null && map.ContainsKey(m)) continue;
@@ -158,19 +164,19 @@ namespace Bakkum
         public static Dictionary<string, string> With(string mode, string text, out string moved)
         {
             moved = null;
-            if (Array.IndexOf(Modes, mode) < 0) return null;
+            if (Array.IndexOf(All, mode) < 0) return null;
             string norm = string.IsNullOrEmpty(text) ? "" : Normalize(text);
             if (norm == null) return null;
             var map = new Dictionary<string, string>();
             foreach (var kv in Current()) map[kv.Key] = kv.Value;
             // 끈 방식도 빈 글로 남겨 둔다(처음 값으로 돌아가지 않게)
-            foreach (var m in Modes)
+            foreach (var m in All)
             {
                 if (!map.ContainsKey(m)) map[m] = "";
             }
             if (norm.Length > 0)
             {
-                foreach (var m in Modes)
+                foreach (var m in All)
                 {
                     if (m != mode && string.Equals(map[m], norm, StringComparison.OrdinalIgnoreCase))
                     {
@@ -187,7 +193,7 @@ namespace Bakkum
         public static string Signature(Dictionary<string, string> map)
         {
             if (map == null) return "(기본)";
-            return string.Join("|", Modes.Select(m =>
+            return string.Join("|", All.Select(m =>
             {
                 string v;
                 return m + "=" + (map.TryGetValue(m, out v) ? v ?? "" : "");
@@ -224,7 +230,7 @@ namespace Bakkum
             {
                 uint mods, vk;
                 if (!TryParse(kv.Value, out mods, out vk)) continue;
-                int id = BaseId + Array.IndexOf(Modes, kv.Key);
+                int id = BaseId + Array.IndexOf(All, kv.Key);
                 if (RegisterHotKey(sink.Handle, id, mods | MOD_NOREPEAT, vk)) registered[id] = kv.Key;
                 else
                 {
@@ -244,7 +250,9 @@ namespace Bakkum
             var fresh = ToTell(failed).Where(kv => told.Add(kv.Key + "=" + kv.Value)).ToList();
             if (fresh.Count == 0) return;
             string keys = string.Join(", ", fresh.Select(kv => kv.Value).ToArray());
-            Toast.ShowOffer("캡처 단축키를 쓸 수 없어요", keys + "를 다른 프로그램이 쓰고 있어요. 설정에서 다른 키로 바꿔 주세요.", "설정 열기", delegate { App.OpenSettings("capture"); });
+            // 대신 말하기 키만 못 걸었으면 그 쪽으로 안내한다
+            bool sayOnly = fresh.All(kv => kv.Key == "say");
+            Toast.ShowOffer(sayOnly ? "대신 말하기 단축키를 쓸 수 없어요" : "캡처 단축키를 쓸 수 없어요", keys + "를 다른 프로그램이 쓰고 있어요. 설정에서 다른 키로 바꿔 주세요.", "설정 열기", delegate { App.OpenSettings(sayOnly ? "say" : "capture"); });
         }
 
         /// 키를 고르는 동안: 걸어 둔 단축키를 잠시 푼다
@@ -335,7 +343,7 @@ namespace Bakkum
             return null;
         }
 
-        /// 단축키가 눌렸다. 앞에 있는 바꿈 창이 그 조합을 자기 키로 쓰면(결과 창의 Ctrl+Shift+S 바로 저장·Ctrl+Shift+Z 다시 등)
+        /// 단축키가 눌렸다(대신 말하기 키면 그 창을 여닫는다). 앞에 있는 바꿈 창이 그 조합을 자기 키로 쓰면(결과 창의 Ctrl+Shift+S 바로 저장·Ctrl+Shift+Z 다시 등)
         /// 그 창의 일을 하고 캡처는 켜지 않는다. 설정에서 키를 바꿔도 같은 원칙으로 돈다(창이 '이 조합은 내가 쓴다'고 답한다).
         internal static void Fire(string mode)
         {
@@ -345,6 +353,7 @@ namespace Bakkum
             if (taker != null && TryParseKey(TextOf(mode), out m, out k) && taker.TakeKey(k, m)) return;
             var hook = StartHookForTest;
             if (hook != null) hook(mode);
+            else if (mode == "say") SayWindow.Toggle();
             else CaptureUi.Start(mode);
         }
 

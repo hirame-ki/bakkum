@@ -17,6 +17,9 @@
 #   screen for a few seconds; it saves pictures of its windows as capture_*.png in -Dir. The real screen is only measured, never saved).
 #   draw (marks on a pinned capture: the shared marking part checked without windows, the pin's tool bar on a window
 #   placed far off screen with a made-up screen for the bar; no clipboard, no global hot keys; saves draw_*.png in -Dir).
+#   say (speak-for-me: settings, the phrase list rules, the shortcut table and the sound cache, then the small window
+#   placed far off screen: number keys, the text box, [+], delete and Esc. Making and playing sound are swapped for fakes,
+#   so it never plays a sound; with a Korean Windows voice it only checks that a WAV file is made. Saves say_*.png in -Dir).
 #   scroll (only the scrolling-capture math from the capture suite: made-up pages, no window, no real screen, no browser.
 #   Not in the default set; capture already runs it).
 #   scrolllab (scrolling-capture lab, not in the default set: made-up pages, then, if -Dir\lab.txt exists, each of its lines
@@ -46,7 +49,7 @@
 # - Suites run one after another, never at the same time (video suites are heavy on the GPU).
 # - The full output of each suite is saved as <Dir>\result_<suite>.txt (UTF-8).
 param(
-    [string[]]$Suites = @("video,record,proxyquick,phone,update,look,web,capture,draw"),
+    [string[]]$Suites = @("video,record,proxyquick,phone,update,look,web,capture,draw,say"),
     [string]$Dir = "",
     [string]$Exe = "",
     [string]$Inner = "",

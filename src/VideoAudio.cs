@@ -1169,16 +1169,22 @@ namespace Bakkum
             }
         }
 
+        /// 그 글·목소리·빠르기로 만든 WAV가 놓일 자리(글·목소리·빠르기가 같으면 같은 파일을 다시 쓴다)
+        public static string CachePath(string text, string voiceId, double rate)
+        {
+            // 자연스러운 목소리는 만드는 방법이 바뀌면(엔진 판) 새로 만든다
+            string seed = text + "|" + voiceId + "|" + rate.ToString("F2") + (NaturalVoices.IsNatural(voiceId) ? "|v" + NaturalVoiceEngine.Version : "");
+            string key;
+            using (var sha = SHA1.Create()) key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(seed)), 0, 10).Replace("-", "").ToLowerInvariant();
+            return Path.Combine(Folder, key + ".wav");
+        }
+
         /// 글을 읽은 WAV 파일(48kHz 두 줄). 앞뒤의 빈 소리는 다듬는다. rate는 0.5~2.
         public static string Speak(string text, string voiceId, double rate)
         {
             if (string.IsNullOrWhiteSpace(text)) throw new UserFacingException("읽을 글이 없어요.");
             bool natural = NaturalVoices.IsNatural(voiceId);
-            // 자연스러운 목소리는 만드는 방법이 바뀌면(엔진 판) 새로 만든다
-            string seed = text + "|" + voiceId + "|" + rate.ToString("F2") + (natural ? "|v" + NaturalVoiceEngine.Version : "");
-            string key;
-            using (var sha = SHA1.Create()) key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(seed)), 0, 10).Replace("-", "").ToLowerInvariant();
-            string path = Path.Combine(Folder, key + ".wav");
+            string path = CachePath(text, voiceId, rate);
             if (File.Exists(path))
             {
                 try { File.SetLastWriteTime(path, DateTime.Now); } catch { }

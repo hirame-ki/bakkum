@@ -30,7 +30,7 @@ namespace Bakkum
             // 시험 실행기(tools\run_tests.ps1)가 이미 임시 폴더를 정해 두었으면 그것을 쓰고(실행기가 지운다),
             // 여기서 만든 폴더는 시험이 끝나면 지운다(사본·녹화 같은 큰 파일이 임시 폴더에 쌓이지 않게).
             string madeData = null;
-            if (AppInfo.DataDirOverride == null && (what == "ai" || what == "aihwp" || what == "update" || what == "record" || what == "camreal" || what == "video" || what == "proxy" || what == "proxyquick" || what == "whisper" || what == "whisperturbo" || what == "phone" || what == "lecturehancom" || what == "voice" || what == "look" || what == "hncfind" || what == "capture" || what == "capturewheel" || what == "captureai" || what == "draw" || what == "web"))
+            if (AppInfo.DataDirOverride == null && (what == "ai" || what == "aihwp" || what == "update" || what == "record" || what == "camreal" || what == "video" || what == "proxy" || what == "proxyquick" || what == "whisper" || what == "whisperturbo" || what == "phone" || what == "lecturehancom" || what == "voice" || what == "look" || what == "hncfind" || what == "capture" || what == "capturewheel" || what == "captureai" || what == "draw" || what == "say" || what == "web"))
             {
                 madeData = Path.Combine(Path.GetTempPath(), "bakkum-aitest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 AppInfo.DataDirOverride = madeData;
@@ -82,6 +82,8 @@ namespace Bakkum
                 if (what == "captureai") CaptureAiTests();
                 // 화면에 그리기·표시: 표시 부품 계산, 고정한 그림의 도구 막대(창은 화면 밖, 클립보드·전역 단축키는 쓰지 않는다)
                 if (what == "draw") DrawTests();
+                // 대신 말하기: 설정·문장 목록·단축키 표·소리 캐시 자리, 화면 밖 창의 번호 키·글 칸·[+]·지우기·Esc(진짜 소리는 내지 않는다)
+                if (what == "say") SayTests();
                 // HTML을 화면 그대로: 지어낸 HTML 슬라이드를 이 PC의 브라우저(Edge·Chrome)로 찍어 PPT·PDF로(인터넷 안 씀)
                 if (what == "web") WebTests();
                 // 휴대폰 영상: 위치 정보가 남는지, 장 간격이 들쭉날쭉하고 돌려 찍은 세로 영상, 진짜 HEVC(시험이 직접 만든 영상만 씀)

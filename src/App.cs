@@ -360,6 +360,9 @@ namespace Bakkum
             capture.DropDownItems.Add(unpinLine);
             capture.DropDownItems.Add(unpin);
             menu.Items.Add(capture);
+            // 대신 말하기: 단축키와 같이 열려 있으면 닫는다
+            var say = new System.Windows.Forms.ToolStripMenuItem(SayWindow.Label, null, delegate { SayWindow.Toggle(); });
+            menu.Items.Add(say);
             var recent = new System.Windows.Forms.ToolStripMenuItem("최근 결과");
             menu.Items.Add(recent);
             menu.Items.Add("설정", null, delegate { OpenSettings(); });
@@ -369,6 +372,8 @@ namespace Bakkum
             menu.Opening += delegate
             {
                 record.Text = RecordUi.Recording ? "녹화 끝내기" : "화면 녹화";
+                say.Text = SayWindow.IsOpen ? SayWindow.Label + " 닫기" : SayWindow.Label;
+                say.ShortcutKeyDisplayString = CaptureUi.KeyOf("say");
                 string unpinText = CaptureUi.UnpinLabel();
                 unpinLine.Visible = unpin.Visible = unpinText != null;
                 if (unpinText != null) unpin.Text = unpinText;
@@ -626,14 +631,14 @@ namespace Bakkum
             return 0;
         }
 
-        /// /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video|capture-editor|capture-history|capture-overlay|capture-pin|capture-zoom 결과.png [ai:연결] [state:chatgpt,openrouter] [h:높이] (settings: [page:shape|slots|key|ai|other] [full]) (dialog: [state:autosub|autosub-base|naturalvoice|naturalvoice-memory]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)
+        /// /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video|capture-editor|capture-history|capture-overlay|capture-pin|capture-zoom|say 결과.png [ai:연결] [state:chatgpt,openrouter] [h:높이] (settings: [page:shape|slots|key|capture|say|ai|other] [full]) (dialog: [state:autosub|autosub-base|naturalvoice|naturalvoice-memory]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)
         /// 창을 화면 밖에 잠깐 띄워 그림으로 찍는다. 설정은 저장하지 않고, 네트워크·Claude Code도 부르지 않는다.
         public static int RenderWindow(string[] args)
         {
             Active = true;
             if (args.Length < 3)
             {
-                Print("사용: /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video|capture-editor|capture-history|capture-overlay|capture-pin|capture-zoom 결과.png [ai:연결] [state:...] [h:높이] (settings: [page:쪽] [full]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)");
+                Print("사용: /render-window settings|consent|install|dialog|toast|toast-done|toast-error|notice|photo|video|capture-editor|capture-history|capture-overlay|capture-pin|capture-zoom|say 결과.png [ai:연결] [state:...] [h:높이] (settings: [page:쪽] [full]) (video: [state:칸] [demo] [panel] [plus:deco|sound] [hover:sub|deco|sound] 영상 파일)");
                 return 2;
             }
             string what = args[1].ToLowerInvariant();
@@ -775,6 +780,10 @@ namespace Bakkum
                 case "capture-pin":
                     // state: plain · hover · hint · tools(도구 막대 + 표시)
                     w = CapturePin.Preview(string.IsNullOrEmpty(state) ? "tools" : state);
+                    break;
+                case "say":
+                    // state: ""(처음) · speaking(말하는 중 + 준비 중) · empty(빈 목록) · error(소리 장치 없음)
+                    w = SayWindow.Preview(state);
                     break;
                 case "capture-zoom":
                     // state: zoom(화면 확대) · draw(화면에 그리기, 표시를 얹은 모습)

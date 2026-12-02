@@ -721,19 +721,19 @@ namespace Bakkum
 
             var st = AppSettings.Current;
             st.CaptureKeys = null;
-            Check("처음에는 새 캡처 Ctrl+Alt+S · 화면 확대 Ctrl+Alt+Z · 화면에 그리기 Ctrl+Alt+D", CaptureKeys.Current().Count == 3 && CaptureKeys.TextOf("smart") == "Ctrl+Alt+S" && CaptureKeys.TextOf("zoom") == "Ctrl+Alt+Z" && CaptureKeys.TextOf("draw") == "Ctrl+Alt+D" && CaptureKeys.TextOf("area") == "" && CaptureKeys.TextOf(null) == "" && CaptureKeys.Signature(null) == "(기본)", CaptureKeys.TextOf("smart"));
+            Check("처음에는 새 캡처 Ctrl+Alt+S · 화면 확대 Ctrl+Alt+Z · 화면에 그리기 Ctrl+Alt+D · 대신 말하기 Ctrl+Alt+M", CaptureKeys.Current().Count == 4 && CaptureKeys.TextOf("smart") == "Ctrl+Alt+S" && CaptureKeys.TextOf("zoom") == "Ctrl+Alt+Z" && CaptureKeys.TextOf("draw") == "Ctrl+Alt+D" && CaptureKeys.TextOf("say") == "Ctrl+Alt+M" && CaptureKeys.TextOf("area") == "" && CaptureKeys.TextOf(null) == "" && CaptureKeys.Signature(null) == "(기본)", CaptureKeys.TextOf("smart"));
             string moved;
             var map = CaptureKeys.With("area", "ctrl+alt+s", out moved);
-            Check("다른 방식이 쓰던 키를 고르면 그쪽은 끄고 알려 준다", map != null && map["area"] == "Ctrl+Alt+S" && map["smart"] == "" && moved == "smart" && map.Count == CaptureKeys.Modes.Length, moved);
+            Check("다른 방식이 쓰던 키를 고르면 그쪽은 끄고 알려 준다", map != null && map["area"] == "Ctrl+Alt+S" && map["smart"] == "" && moved == "smart" && map.Count == CaptureKeys.All.Length, moved);
             string none;
             Check("쓸 수 없는 키·모르는 방식은 받지 않는다", CaptureKeys.With("area", "Ctrl+C", out none) == null && CaptureKeys.With("없는방식", "F9", out none) == null, null);
             var off = CaptureKeys.With("smart", "", out moved);
             st.CaptureKeys = off;
-            Check("끄면 꺼진 채로 남는다(처음 키가 되살아나지 않는다)", off != null && moved == null && CaptureKeys.Current().Count == 2 && CaptureKeys.TextOf("smart") == "" && off["zoom"] == "Ctrl+Alt+Z", null);
-            Check("표를 한 줄 글로(열 때 값과 견준다)", CaptureKeys.Signature(map) == "smart=|area=Ctrl+Alt+S|window=|unit=|full=|fixed=|scroll=|pin=|zoom=Ctrl+Alt+Z|draw=Ctrl+Alt+D|last=|delay=|history=" && CaptureKeys.Signature(map) != CaptureKeys.Signature(off), CaptureKeys.Signature(map));
+            Check("끄면 꺼진 채로 남는다(처음 키가 되살아나지 않는다)", off != null && moved == null && CaptureKeys.Current().Count == 3 && CaptureKeys.TextOf("smart") == "" && off["zoom"] == "Ctrl+Alt+Z", null);
+            Check("표를 한 줄 글로(열 때 값과 견준다)", CaptureKeys.Signature(map) == "smart=|area=Ctrl+Alt+S|window=|unit=|full=|fixed=|scroll=|pin=|zoom=Ctrl+Alt+Z|draw=Ctrl+Alt+D|last=|delay=|history=|say=Ctrl+Alt+M" && CaptureKeys.Signature(map) != CaptureKeys.Signature(off), CaptureKeys.Signature(map));
             st.CaptureKeys = new Dictionary<string, string> { { "smart", "Ctrl+Shift+X" }, { "area", "ctrl+shift+x" }, { "window", "Ctrl+C" }, { "없는방식", "F9" }, { "full", "f9" } };
             var cur = CaptureKeys.Current();
-            Check("설정 파일의 겹친 키·잘못된 키·모르는 방식은 뺀다(화면 확대·그리기는 처음 키)", cur.Count == 4 && cur["smart"] == "Ctrl+Shift+X" && cur["full"] == "F9" && cur["zoom"] == "Ctrl+Alt+Z", string.Join(",", cur.Select(kv => kv.Key + "=" + kv.Value)));
+            Check("설정 파일의 겹친 키·잘못된 키·모르는 방식은 뺀다(화면 확대·그리기·대신 말하기는 처음 키)", cur.Count == 5 && cur["smart"] == "Ctrl+Shift+X" && cur["full"] == "F9" && cur["zoom"] == "Ctrl+Alt+Z", string.Join(",", cur.Select(kv => kv.Key + "=" + kv.Value)));
             st.CaptureKeys = null;
         }
 
@@ -765,7 +765,7 @@ namespace Bakkum
             bool other = RegisterHotKey(IntPtr.Zero, 0x7A01, mods, vk);
             try
             {
-                st.CaptureKeys = new Dictionary<string, string> { { "smart", keyA }, { "area", keyB }, { "zoom", "" }, { "draw", "" } };
+                st.CaptureKeys = new Dictionary<string, string> { { "smart", keyA }, { "area", keyB }, { "zoom", "" }, { "draw", "" }, { "say", "" } };
                 CaptureKeys.Apply(false);
                 Check("자동 시험에서는 진짜 단축키를 걸지 않는다", CaptureKeys.RegisteredCountForTest == 0 && CaptureKeys.SinkForTest == IntPtr.Zero, CaptureKeys.RegisteredCountForTest + "개");
                 CaptureKeys.ForceForTest = true;
@@ -783,7 +783,7 @@ namespace Bakkum
                 CaptureKeys.Resume();
                 CaptureKeys.Resume();
                 Check("키를 고르는 동안은 풀었다가, 다 끝나면 다시 건다", paused && half && CaptureKeys.RegisteredCountForTest == 1 && CaptureKeys.PausedForTest == 0, CaptureKeys.RegisteredCountForTest + "개, 멈춤 " + CaptureKeys.PausedForTest);
-                st.CaptureKeys = new Dictionary<string, string> { { "smart", "" }, { "history", keyA }, { "zoom", "" }, { "draw", "" } };
+                st.CaptureKeys = new Dictionary<string, string> { { "smart", "" }, { "history", keyA }, { "zoom", "" }, { "draw", "" }, { "say", "" } };
                 CaptureKeys.Apply(false);
                 Check("설정을 바꾸면 새 키로 다시 건다", CaptureKeys.IdForTest("smart") < 0 && CaptureKeys.IdForTest("history") >= 0 && CaptureKeys.FailedOf("area") == null && CaptureKeys.RegisteredCountForTest == 1, CaptureKeys.RegisteredCountForTest + "개");
                 fired.Clear();
@@ -1637,7 +1637,7 @@ namespace Bakkum
                 w.ClearCaptureKeyForTest("window");
                 Check("Delete·Backspace·[끄기] 단추로 끈다", CaptureKeys.TextOf("full") == "" && CaptureKeys.TextOf("delay") == "" && CaptureKeys.TextOf("window") == "" && w.CaptureKeyNoteForTest("window") == "" && w.RecordingForTest == null && CaptureKeys.PausedForTest == 0, "멈춤 " + CaptureKeys.PausedForTest);
                 w.ClearCaptureKeyForTest("area");
-                Check("모두 꺼도 처음 키가 되살아나지 않는다", !CaptureKeys.Current().ContainsKey("smart") && CaptureKeys.Current().Count == 2 && st.CaptureKeys != null && w.CaptureKeyTextForTest("smart") == "", null);
+                Check("모두 꺼도 처음 키가 되살아나지 않는다", !CaptureKeys.Current().ContainsKey("smart") && CaptureKeys.Current().Count == 3 && st.CaptureKeys != null && w.CaptureKeyTextForTest("smart") == "", null);
                 w.TakeKey("smart", Key.Enter, NoMods, false);
                 bool tab = w.TakeKey("smart", Key.Tab, NoMods, false);
                 w.TakeKey("history", Key.Enter, NoMods, false);
@@ -1652,7 +1652,7 @@ namespace Bakkum
                 st.CaptureFixedW = 1234;
                 SettingsWindow.Demo = false;
                 w.Close();
-                Check("설정 창을 X로 닫으면 캡처 설정도 열 때 값으로 돌아가고, 단축키 멈춤이 남지 않는다", CaptureKeys.TextOf("smart") == "Ctrl+Alt+S" && CaptureKeys.Current().Count == 3 && st.CaptureAfter != "copy" && st.CaptureFixedW != 1234 && CaptureKeys.PausedForTest == 0, CaptureKeys.TextOf("smart") + " · 멈춤 " + CaptureKeys.PausedForTest);
+                Check("설정 창을 X로 닫으면 캡처 설정도 열 때 값으로 돌아가고, 단축키 멈춤이 남지 않는다", CaptureKeys.TextOf("smart") == "Ctrl+Alt+S" && CaptureKeys.Current().Count == 4 && st.CaptureAfter != "copy" && st.CaptureFixedW != 1234 && CaptureKeys.PausedForTest == 0, CaptureKeys.TextOf("smart") + " · 멈춤 " + CaptureKeys.PausedForTest);
             }
             finally
             {
