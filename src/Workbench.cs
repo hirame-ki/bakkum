@@ -94,8 +94,7 @@ namespace Bakkum
                     return AskDeck(job);
                 case "photo/cut":
                     // 모델을 받지 않았으면 결과 창과 같은 글로 묻는다. 받기는 일을 시작한 뒤 알림에서 하고, 알림을 닫으면 멈춘다.
-                    if (previewing) return false;
-                    return CaptureModels.AskDownload(null, Theme.HueOf("photo"), "cut", CaptureModels.Cut, "배경 지우기", "알림의 닫기(×)를 누르면");
+                    return AskCut();
             }
             return true;
         }
@@ -172,6 +171,19 @@ namespace Bakkum
                 if (e == null) return true;
                 error.Text = Theme.Keep(e);
             }
+        }
+
+        static bool AskCut()
+        {
+            var m = CaptureModels.Cut;
+            const string stop = "알림의 닫기(×)를 누르면";
+            var hue = Theme.HueOf("photo");
+            if (previewing)
+            {
+                preview = Dialog.Build(null, hue, "cut", CaptureModels.AskTitle(m), CaptureModels.AskBody(m, stop, CaptureModels.MoreInCapture), null, "그만두기", "받고 배경 지우기");
+                return false;
+            }
+            return CaptureModels.AskDownload(null, hue, "cut", m, "배경 지우기", stop, CaptureModels.MoreInCapture);
         }
 
         static bool AskTarget(Job job)

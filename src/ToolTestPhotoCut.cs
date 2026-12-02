@@ -26,6 +26,11 @@ namespace Bakkum
                 string.Join(",", photo.OptionsFor(new List<string> { "가.jpg", "나.jpg" }).Select(o => o.Label)));
             Check("받기 전에 묻는 글: 결과 창은 그대로(Esc), 사진 손질은 알림을 닫으면 멈춘다고 쓴다",
                 CaptureModels.AskBody(CaptureModels.Cut).Contains("받다가 Esc를 누르면 멈추고") && CaptureModels.AskBody(CaptureModels.Cut, "알림의 닫기(×)를 누르면").Contains("받다가 알림의 닫기(×)를 누르면 멈추고"), null);
+            string inCapture = CaptureModels.AskBody(CaptureModels.Cut), inPhoto = CaptureModels.AskBody(CaptureModels.Cut, "알림의 닫기(×)를 누르면", CaptureModels.MoreInCapture);
+            string openCapture = CaptureModels.OpenFailed(CaptureModels.Cut, new InvalidOperationException()).Message, openPhoto = CaptureModels.OpenFailed(CaptureModels.Cut, new InvalidOperationException(), CaptureModels.MoreInCapture).Message;
+            Check("모델을 지우는 곳: 결과 창 글은 그대로, 사진 손질 글은 '화면 캡처 결과 창의 [더 보기]'라고 분명히 쓴다",
+                inCapture.Contains("받은 모델은 결과 창의 [더 보기]에서 지울 수 있어요") && inPhoto.Contains("받은 모델은 화면 캡처 결과 창의 [더 보기]에서 지울 수 있어요")
+                && openCapture.Contains("안 되면 [더 보기]의 [받은 AI 모델 지우기]") && openPhoto.Contains("안 되면 화면 캡처 결과 창의 [더 보기]의 [받은 AI 모델 지우기]"), openPhoto);
 
             string work = P("photocut");
             if (Directory.Exists(work)) Directory.Delete(work, true);
@@ -53,7 +58,8 @@ namespace Bakkum
 
             // 가짜 엔진: 가운데 네모(가로·세로 10~90%)만 남기는 마스크. 받은 그림 크기를 적어 둔다.
             var seen = new List<string>();
-            Conversions.CutForTest = delegate (BitmapSource img, Func<bool> stop)
+            int opens = 0;
+            Func<BitmapSource, Func<bool>, BitmapSource> fake = delegate (BitmapSource img, Func<bool> stop)
             {
                 var b = Bgra.From(img);
                 CaptureCut.InputFor(b);
@@ -68,6 +74,7 @@ namespace Bakkum
                 if (r == null) throw new UserFacingException("남길 것을 찾지 못했어요.");
                 return r;
             };
+            Conversions.CutForTest = delegate { opens++; return fake; };
             try
             {
                 // 여러 장: 보통 사진 · 망가진 파일 · 투명한 PNG · 방향이 든 사진 · SVG
@@ -83,8 +90,8 @@ namespace Bakkum
                 var j = RunJob("photo", "cut", new[] { a, broken, clear, turned, svg }, null);
                 var names = j.Outputs.Select(Path.GetFileName).ToList();
                 Check("여러 장: 한 장이 망가져도 나머지는 만들고, 끝에 못 한 것을 알린다(SVG는 건너뛴다고 알린다)",
-                    j.Outputs.Count == 3 && j.Problems.Count == 1 && j.Problems[0].StartsWith("망가진.jpg") && j.Notes.Any(n => n.Contains("SVG")) && !j.Cancelled,
-                    string.Join(", ", names) + " / 문제 " + j.Problems.Count);
+                    j.Outputs.Count == 3 && j.Problems.Count == 1 && j.Problems[0].StartsWith("망가진.jpg") && j.Notes.Any(n => n.Contains("SVG")) && !j.Cancelled && opens == 1,
+                    string.Join(", ", names) + " / 문제 " + j.Problems.Count + " / 모델 연 횟수 " + opens);
                 Check("파일 이름: 원본 옆에 '이름_배경지움.png', 원본은 그대로", names.SequenceEqual(new[] { "공_배경지움.png", "투명_배경지움.png", "세로_배경지움.png" })
                     && j.Outputs.All(o => Path.GetDirectoryName(o) == work) && before.All(kv => File.ReadAllBytes(kv.Key).SequenceEqual(kv.Value)), string.Join(", ", names));
                 var again = RunJob("photo", "cut", new[] { a }, null);
@@ -114,12 +121,15 @@ namespace Bakkum
                 int calls = 0;
                 bool stopSeen = false;
                 var inner = Conversions.CutForTest;
-                Conversions.CutForTest = delegate (BitmapSource img, Func<bool> stop)
+                Conversions.CutForTest = delegate
                 {
-                    calls++;
-                    stopJob.Cancelled = true;
-                    stopSeen = stop();
-                    return Bgra.From(img).ToBitmap();
+                    return delegate (BitmapSource img, Func<bool> stop)
+                    {
+                        calls++;
+                        stopJob.Cancelled = true;
+                        stopSeen = stop();
+                        return Bgra.From(img).ToBitmap();
+                    };
                 };
                 string b1 = Path.Combine(work, "멈춤1.jpg"), b2 = Path.Combine(work, "멈춤2.jpg");
                 File.Copy(a, b1);
@@ -127,6 +137,22 @@ namespace Bakkum
                 stopJob = new Job(photo, new ActionOption("cut", "배경 지우기", ""), new List<string> { b1, b2 }) { Headless = true };
                 Jobs.RunNow(stopJob);
                 Conversions.CutForTest = inner;
+
+                // 모델이 안 열리면: 장마다가 아니라 일 전체를 한 번 멈추고 한 번만 알린다
+                Conversions.CutForTest = delegate { throw CaptureModels.OpenFailed(CaptureModels.Cut, new InvalidOperationException("지어낸 실패"), CaptureModels.MoreInCapture); };
+                var oj = RunJob("photo", "cut", new[] { b1, b2 }, null);
+                Conversions.CutForTest = inner;
+                Check("모델 열기 실패는 일 전체의 오류 한 번(장마다 쌓이지 않고 파일도 없다)", oj.Problems.Count == 1 && oj.Outputs.Count == 0 && oj.Problems[0].Contains("열지 못했어요") && oj.Problems[0].Contains("화면 캡처 결과 창"),
+                    string.Join(" / ", oj.Problems));
+
+                // 움직이는 GIF: 첫 장면만 한다고 알린다
+                string gif = Path.Combine(work, "움직임.gif");
+                var genc = new GifBitmapEncoder();
+                genc.Frames.Add(BitmapFrame.Create(CutPicture(200, 150, false)));
+                genc.Frames.Add(BitmapFrame.Create(CutPicture(200, 150, true)));
+                using (var fs = File.Create(gif)) genc.Save(fs);
+                var gj = RunJob("photo", "cut", new[] { gif }, null);
+                Check("움직이는 GIF는 첫 장면만 배경을 지우고 그렇다고 알린다", gj.Outputs.Count == 1 && gj.Notes.Any(n => n.Contains("움직이는 GIF는 첫 장면만")), string.Join(" / ", gj.Notes));
                 Check("멈춤: 알림을 닫으면 엔진도 알아채고(stop), 하던 장까지만 하고 다음 장은 하지 않는다", stopJob.Cancelled && stopSeen && calls == 1 && stopJob.Outputs.Count == 1 && !File.Exists(Path.Combine(work, "멈춤2_배경지움.png")),
                     "엔진 " + calls + "번 · 만든 것 " + stopJob.Outputs.Count);
 
@@ -160,6 +186,77 @@ namespace Bakkum
             finally
             {
                 Conversions.CutForTest = null;
+            }
+            PhotoCutFetchChecks(a);
+        }
+
+        /// 가짜 엔진 없이(진짜 받기 길): 인터넷 대신 이 PC의 지어낸 작은 파일을 '받은 것'으로 넘긴다
+        static void PhotoCutFetchChecks(string a)
+        {
+            var photo = ActionOf("photo");
+            string b = Path.Combine(Path.GetDirectoryName(a), "받기2.jpg");
+            File.Copy(a, b, true);
+            string wrong = P("photocut_wrong.bin");
+            File.WriteAllBytes(wrong, System.Text.Encoding.UTF8.GetBytes("지어낸 모델이 아닌 파일"));
+            try { CaptureModels.DeleteAll(); } catch { }
+            int copied = 0;
+            CaptureModels.LocalSource = delegate { copied++; return wrong; };
+            try
+            {
+                var j = RunJob("photo", "cut", new[] { a, b }, null);
+                Check("받기: 받은 파일이 정해 둔 것과 다르면(SHA-256) 일 전체 오류로 한 번만 알리고 아무것도 만들지 않는다",
+                    j.Problems.Count == 1 && j.Problems[0].Contains("원래 파일과 달라요") && j.Outputs.Count == 0 && copied == 1 && !CaptureModels.Ready(CaptureModels.Cut) && !File.Exists(CaptureModels.PathOf(CaptureModels.Cut) + ".받는중"),
+                    string.Join(" / ", j.Problems) + " · 복사 " + copied + "번");
+
+                // 다른 곳(결과 창)이 받는 중이면 기다리고, 기다리다 알림을 닫으면 멈춤으로 끝난다
+                string from = P("photocut_other.bin");
+                var bytes = System.Text.Encoding.UTF8.GetBytes("지어낸 다른 모델 " + new string('y', 3000));
+                File.WriteAllBytes(from, bytes);
+                var other = new CaptureModel
+                {
+                    Id = "other",
+                    File = "other.bin",
+                    Url = "http://127.0.0.1:9/none",
+                    Size = bytes.Length,
+                    Sha256 = WhisperModels.Sha256Of(from),
+                    Source = "시험",
+                    Origin = "시험",
+                    License = "없음",
+                    Words = new ModelWords { Name = "시험 모델", Object = "시험 모델을", Again = "[시험]을", Hosts = "github.com과 githubusercontent.com", Host = "github.com" }
+                };
+                var inside = new System.Threading.ManualResetEventSlim(false);
+                var release = new System.Threading.ManualResetEventSlim(false);
+                copied = 0;
+                CaptureModels.LocalSource = delegate (CaptureModel m)
+                {
+                    if (m == other)
+                    {
+                        inside.Set();
+                        release.Wait(30000);
+                        return from;
+                    }
+                    copied++;
+                    return wrong;
+                };
+                var t = new System.Threading.Thread(delegate () { CaptureModels.Prepare(other, delegate { }, delegate { return false; }); }) { IsBackground = true };
+                t.Start();
+                inside.Wait(10000);
+                var job = new Job(photo, new ActionOption("cut", "배경 지우기", ""), new List<string> { a }) { Headless = true };
+                var timer = new System.Threading.Timer(delegate { job.Cancelled = true; }, null, 600, System.Threading.Timeout.Infinite);
+                var clock = Stopwatch.StartNew();
+                Jobs.RunNow(job);
+                clock.Stop();
+                timer.Dispose();
+                release.Set();
+                t.Join(10000);
+                Check("같이 받기: 받기는 한 번에 하나만 돌고, 기다리는 쪽도 알림을 닫으면 멈춘다(앞의 받기는 그대로 끝난다)",
+                    job.Cancelled && job.Problems.Count == 0 && job.Outputs.Count == 0 && copied == 0 && clock.ElapsedMilliseconds < 5000 && CaptureModels.Ready(other),
+                    clock.ElapsedMilliseconds + "ms · 문제 " + job.Problems.Count + " · 복사 " + copied + "번");
+            }
+            finally
+            {
+                CaptureModels.LocalSource = null;
+                try { CaptureModels.DeleteAll(); } catch { }
             }
         }
 
