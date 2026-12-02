@@ -24,9 +24,9 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("바꿈")]
 [assembly: AssemblyCompany("hirame.ki, moonsune.zip")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 hirame.ki, moonsune.zip")]
-[assembly: AssemblyVersion("0.4.6.0")]
-[assembly: AssemblyFileVersion("0.4.6.0")]
-[assembly: AssemblyInformationalVersion("0.4.6")]
+[assembly: AssemblyVersion("0.4.7.0")]
+[assembly: AssemblyFileVersion("0.4.7.0")]
+[assembly: AssemblyInformationalVersion("0.4.7")]
 
 namespace Bakkum
 {
