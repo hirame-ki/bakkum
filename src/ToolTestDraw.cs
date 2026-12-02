@@ -557,10 +557,40 @@ namespace Bakkum
                 Check("고정 그림 모서리: 도구가 켜져 있어도 모서리는 크기 바꾸기, 고른 표시의 손잡이가 있으면 손잡이가 먼저",
                     onGrip == "grip" && noRect && onHandle == "ink" && handleDrag && rect != null && Near(rect.Area, 450, 200, 110, 80) && beside == "grip" && p.ZoomForTest == 1,
                     onGrip + " " + onHandle + " " + beside + " · " + (rect == null ? "없음" : InkR(rect.Area)));
+                Check("고정 그림: 창은 입력기를 끈다(한글 상태의 도구 키가 조합으로 새지 않게)", !InputMethod.GetIsInputMethodEnabled(p), null);
             }
             catch (Exception ex)
             {
                 Check("고정 그림 모서리 끌기", false, ex.GetType().Name + ": " + ex.Message + " @ " + ex.TargetSite);
+            }
+            finally
+            {
+                CapturePin.CloseAll();
+            }
+
+            // 화면 왼쪽 밖에 걸친 그림을 모서리로 줄일 때: 끄는 동안은 창을 밀지 않아 한 번 움직인 만큼만 줄고, 놓을 때 한 번 안으로 민다
+            var q = CapturePin.ForTest(PinPattern(600, 300), new DateTime(2026, 12, 2, 11, 10, 0), "", new Rect(-21300, -20000, 400, 200), 1.5);
+            try
+            {
+                q.Show();
+                PumpUi(80);
+                double qx = q.Left, qy = q.Top;
+                // 진짜 마우스처럼 화면의 한 점을 붙들고 있다(창이 옮겨지면 창 기준 좌표가 바뀐다)
+                Point screenAt = new Point(qx + 411 - 200, qy + 211 - 100);
+                q.PressWindow(new Point(411, 211), 1);
+                q.GripTo(new Point(screenAt.X - q.Left, screenAt.Y - q.Top));
+                double z1 = q.ZoomForTest;
+                for (int i = 0; i < 3; i++) q.GripTo(new Point(screenAt.X - q.Left, screenAt.Y - q.Top));
+                double z2 = q.ZoomForTest, during = q.Left;
+                q.GripEnd(false);
+                Rect after = q.ImageRectForTest;
+                Check("고정 그림 모서리: 화면 밖에 걸친 그림을 줄여도 끄는 동안은 한 번 움직인 만큼만(되풀이로 더 줄지 않는다), 놓을 때 화면 안으로 한 번 민다",
+                    Math.Abs(z1 - 0.5) < 1e-9 && z2 == z1 && during == qx && Math.Abs(q.ZoomForTest - 0.5) < 1e-9 && Math.Abs(after.X - (-21000 + 32 - 200)) < 0.01,
+                    z1 + " → " + z2 + " · 끄는 중 " + during + " · 놓은 뒤 " + InkR(after));
+            }
+            catch (Exception ex)
+            {
+                Check("고정 그림 모서리 끌기(화면 밖)", false, ex.GetType().Name + ": " + ex.Message + " @ " + ex.TargetSite);
             }
             finally
             {
@@ -585,6 +615,11 @@ namespace Bakkum
             ink.DragTo(new Point(100, 100), false);
             ink.Release(new Point(100, 100));
             Check("글자 부품: 글자 도구로 끌어도 표시를 그리지 않는다(글은 칸으로 쓴다)", ink.State.Marks.Count == 0 && !ink.Busy, ink.State.Marks.Count + "개");
+            var tl = ink.NewText(new Point(-30, -30), 30);
+            var br = ink.NewText(new Point(400, 300), 30);
+            double brH = CapPaint.TextBox(br).Height;
+            Check("글자 부품: 새 글자 자리는 그림 안(위·왼쪽은 0부터, 오른쪽·아래 끝에서는 한 글자·한 줄만큼 안쪽)",
+                tl.X1 == 0 && tl.Y1 == 0 && br.X1 <= 400 - 30 && br.X1 > 300 && Math.Abs(br.Y1 - (300 - brH)) < 1e-9, tl.X1 + "," + tl.Y1 + " / " + br.X1 + "," + br.Y1);
 
             ink.BeginWrite(m, true);
             bool writing = ink.IsWriting && ink.Writing == m && ink.State.Marks.Count == 0;
@@ -709,6 +744,11 @@ namespace Bakkum
                 bool rKey = !KeyOn(tb, Key.R) && ink.Tool == "text";
                 bool fns = !p.HandleKey(Key.N, NoMods) && !p.HandleKey(Key.Delete, NoMods) && !p.HandleKey(Key.Left, NoMods) && ink.Tool == "text" && CapturePin.Count == 1;
                 Check("고정 그림 글자: 쓰는 중에는 도구 키(R·N)·Delete·방향키가 글자 칸으로 간다(도구가 바뀌지 않는다)", rKey && fns, ink.Tool);
+                tb.Select(0, 2);
+                bool selCopy = !p.HandleKey(Key.C, Ctrl) && p.TextBoxForTest == tb && !p.HandleKey(Key.X, Ctrl) && !p.HandleKey(Key.V, Ctrl) && !p.HandleKey(Key.A, Ctrl);
+                tb.Select(tb.Text.Length, 0);
+                Check("고정 그림 글자: 칸에 고른 글자가 있으면 Ctrl+C는 칸의 글자 복사(글을 마치지 않는다), Ctrl+X·V·A도 칸의 일, 입력기는 칸에서만 켠다",
+                    selCopy && InputMethod.GetIsInputMethodEnabled(tb) && !InputMethod.GetIsInputMethodEnabled(p), null);
                 bool enterKey = KeyOn(tb, Key.Enter);
                 PumpUi(80);
                 var made = ink.State.Marks.FirstOrDefault();
@@ -724,6 +764,7 @@ namespace Bakkum
                 bool escKey = KeyOn(tb2, Key.Escape);
                 PumpUi(40);
                 Check("고정 그림 글자: Esc는 쓰던 글만 버린다(창은 닫지 않고 도구도 그대로)", escKey && p.TextBoxForTest == null && ink.State.Marks.Count == 1 && CapturePin.Count == 1 && ink.Tool == "text", CapturePin.Count + "개 · " + ink.State.Marks.Count);
+
 
                 // 글자 도구로 있던 글자를 누르면 고친다 · 다른 곳을 누르면 마친다
                 Point inMade = new Point(made.X1 + 10, made.Y1 + 10);
@@ -782,6 +823,17 @@ namespace Bakkum
                 bool zoomFit = Math.Abs(at5.X - (16 + wm.X1 * kz)) < 0.5 && Math.Abs(at5.Y - (16 + wm.Y1 * kz)) < 0.5 && Math.Abs((far.Y - at5.Y) - 100 * kz) < 0.01;
                 Check("고정 그림 글자: 키운 그림에서도 칸이 그림과 같은 배율로 얹힌다", zoomFit && tb5 != null, z.ToString("0.00") + " · " + at5.X.ToString("0.0") + "," + at5.Y.ToString("0.0"));
                 KeyOn(tb5, Key.Escape);
+                // 칸 위에서 굴린 휠(칸이 먼저 받는다)도 창이 받아 글을 마치고 키운다
+                p.HandleKey(Key.D1, NoMods);
+                p.PressAt(new Point(100, 240));
+                PumpUi(60);
+                var tbw = p.TextBoxForTest;
+                tbw.Text = "휠";
+                int n1 = ink.State.Marks.Count;
+                var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, 120) { RoutedEvent = UIElement.MouseWheelEvent };
+                tbw.RaiseEvent(wheel);
+                bool wheeled = p.TextBoxForTest == null && Math.Abs(p.ZoomForTest - 1.1) < 1e-9 && ink.State.Marks.Count == n1 + 1;
+                Check("고정 그림 글자: 칸 위의 휠도 창이 받아 글을 마치고 키운다", wheeled, p.ZoomForTest.ToString("0.00") + " · " + ink.State.Marks.Count + "개");
             }
             catch (Exception ex)
             {
@@ -834,6 +886,12 @@ namespace Bakkum
                 bool esc = !z.HandleKey(Key.Escape, NoMods);
                 Check("화면에 그리기 글자: 쓰는 중 색 키·E·N·X·Space·Esc는 글자 칸으로 간다(색이 바뀌지 않고 끝나지 않는다)",
                     keys && esc && z.ColorForTest == 0xF03E3E && z.PenForTest == "pen" && !z.FinishedForTest && z.TextBoxForTest == tb && z.InkForTest.State.Marks.Count == n0, z.ColorForTest.ToString("X6"));
+                tb.Text = "고른 글";
+                tb.Select(0, 2);
+                bool selCopy = !z.HandleKey(Key.C, Ctrl) && z.TextBoxForTest == tb && !z.HandleKey(Key.V, Ctrl) && !z.HandleKey(Key.A, Ctrl);
+                tb.Text = "";
+                Check("화면에 그리기 글자: 고른 글자가 있으면 Ctrl+C는 칸의 일, 입력기는 창은 끄고 칸에서만 켠다",
+                    selCopy && InputMethod.GetIsInputMethodEnabled(tb) && !InputMethod.GetIsInputMethodEnabled(z), null);
                 z.HandleKey(Key.Up, Ctrl);
                 z.Wheel(120, Ctrl);
                 bool bigger = Math.Abs(m.Size - 36 / k) < 1e-9 && tb.FontSize == m.Size && z.WidthForTest == 4;

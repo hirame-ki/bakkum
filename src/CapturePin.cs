@@ -74,6 +74,7 @@ namespace Bakkum
         readonly FrameworkElement gripMark;
         bool gripping;
         double gripZoom, gripLeft, gripTop;
+        bool gripReach;
         /// 누른 곳에서 그림 오른쪽 아래 끝까지(창 좌표). 끌 때 이만큼 더해 모서리가 튀지 않게.
         Vector gripOffset;
         readonly CapInk ink;
@@ -265,6 +266,8 @@ namespace Bakkum
             FontFamily = Theme.Font;
             Cursor = Cursors.SizeAll;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            // 한글 입력 상태에서 도구 키(T = ㅅ)의 조합이 새 글자 칸에 딸려 들어가지 않게, 입력기는 글자 칸에서만 켠다
+            InputMethod.SetIsInputMethodEnabled(this, false);
             var hue = Theme.HueOf("record");
 
             // 그림자는 그림 뒤의 다른 조각에 건다. 그림이 든 조각에 그림자 효과를 걸면 그림까지 한 번 더 그려져서
@@ -434,11 +437,12 @@ namespace Bakkum
                 ShowMenu();
                 e.Handled = true;
             };
-            MouseWheel += delegate (object s, MouseWheelEventArgs e)
+            // 글자 칸이 먹은 휠도 받는다(칸 위에서 굴려도 글을 마치고 키우기)
+            AddHandler(MouseWheelEvent, new MouseWheelEventHandler(delegate (object s, MouseWheelEventArgs e)
             {
                 HandleWheel(e.Delta, (Keyboard.Modifiers & ModifierKeys.Control) != 0, e.GetPosition(this));
                 e.Handled = true;
-            };
+            }), true);
             PreviewKeyDown += delegate (object s, KeyEventArgs e)
             {
                 // 한글 입력 상태에서도 R·N·A·P·E가 먹게(ImeProcessed 대신 실제 키)
@@ -607,7 +611,9 @@ namespace Bakkum
             if (textBox != null)
             {
                 // 글을 쓰는 동안 키는 모두 글자 칸으로(도구 키·Delete·방향키·Esc 닫기가 먹지 않게). 복사·저장만 쓴 글을 마치고 한다.
+                // 칸에 고른 글자가 있으면 Ctrl+C는 그 글자 복사(칸의 일). Ctrl+X·V·A도 늘 칸의 일.
                 if (!(ctrl && (k == Key.C || k == Key.S))) return false;
+                if (k == Key.C && !shift && textBox.SelectionLength > 0) return false;
                 EndText(true);
             }
             if (gripping)
@@ -715,7 +721,8 @@ namespace Bakkum
             Left = keepX - Pad - fx * baseW * zoom;
             Top = keepY - Pad - fy * baseH * zoom;
             // 화면 가장자리에 걸쳐 있던 그림을 줄이면 화면 밖으로 다 나갈 수 있다
-            if (was && !Reachable()) PullIn();
+            // 모서리를 끄는 중에는 밀지 않는다(창이 옮겨지면 창 기준 마우스 자리가 바뀌어 또 줄어드는 되풀이가 생긴다). 놓을 때 한 번.
+            if (was && !Reachable() && !gripping) PullIn();
             Say(Math.Round(zoom * 100).ToString(CultureInfo.InvariantCulture) + "%");
         }
 
@@ -1034,8 +1041,6 @@ namespace Bakkum
         {
             if (tb != textBox) return;
             EndText(keep);
-            // Esc·Enter 뒤에도 키(도구 키·Esc)가 이 그림으로 오게
-            if (!preview && IsActive) Focus();
         }
 
         /// 쓰던 글을 마친다. keep: 쓴 글을 남길지(Esc는 버림). 쓰는 중이 아니면 아무것도 하지 않는다.
@@ -1047,6 +1052,8 @@ namespace Bakkum
             textLayer.Children.Remove(tb);
             ink.EndWrite(tb.Text, keep);
             InkChanged();
+            // 마친 뒤에도 키(도구 키·Esc)가 이 그림으로 오게
+            if (!preview && IsActive) Focus();
         }
 
         bool InText(object source)
@@ -1081,6 +1088,7 @@ namespace Bakkum
             gripZoom = zoom;
             gripLeft = Left;
             gripTop = Top;
+            gripReach = Reachable();
             gripOffset = new Vector(Pad + w - win.X, Pad + h - win.Y);
             gripMark.Visibility = Visibility.Visible;
             return true;
@@ -1106,6 +1114,7 @@ namespace Bakkum
                 Top = gripTop;
                 Say(Math.Round(zoom * 100).ToString(CultureInfo.InvariantCulture) + "%");
             }
+            else if (gripReach && !Reachable()) PullIn();
             if (IsMouseCaptured) ReleaseMouseCapture();
             if (!hovered) gripMark.Visibility = Visibility.Collapsed;
         }
@@ -1264,6 +1273,8 @@ namespace Bakkum
                     Owner = this
                 };
                 // Alt+Tab 목록에 나오지 않고, 눌러도 다른 창의 포커스를 빼앗지 않고, 새 캡처·녹화에 찍히지 않게(화면 녹화 막대와 같은 방식)
+                // 막대는 키를 받지 않는 창이지만, 입력기도 꺼 둔다(고정 창과 같게)
+                InputMethod.SetIsInputMethodEnabled(bar, false);
                 bar.SourceInitialized += delegate { ScreenArea.Float(bar, false); };
                 bar.MouseEnter += delegate
                 {

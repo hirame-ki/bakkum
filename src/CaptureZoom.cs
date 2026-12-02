@@ -317,6 +317,8 @@ namespace Bakkum
             ShowInTaskbar = false;
             Topmost = true;
             Background = Brushes.Black;
+            // 한글 입력 상태에서 T(ㅅ)·색 키의 조합이 새 글자 칸에 딸려 들어가지 않게, 입력기는 글자 칸에서만 켠다
+            InputMethod.SetIsInputMethodEnabled(this, false);
             WindowStartupLocation = WindowStartupLocation.Manual;
             Left = sc.Dip.X;
             Top = sc.Dip.Y;
@@ -433,14 +435,17 @@ namespace Bakkum
             };
             MouseRightButtonUp += delegate (object s, MouseButtonEventArgs e)
             {
+                // 글자 칸 안의 오른쪽 클릭은 칸의 메뉴(붙여넣기 등)
+                if (InText(e.OriginalSource)) return;
                 RightClick();
                 e.Handled = true;
             };
-            MouseWheel += delegate (object s, MouseWheelEventArgs e)
+            // 글자 칸이 먹은 휠도 받는다(칸 위에서 Ctrl+휠로 글자 크기)
+            AddHandler(MouseWheelEvent, new MouseWheelEventHandler(delegate (object s, MouseWheelEventArgs e)
             {
                 Wheel(e.Delta, Keyboard.Modifiers);
                 e.Handled = true;
-            };
+            }), true);
             LostMouseCapture += delegate
             {
                 if (ink.Busy) ink.Cancel();
@@ -734,8 +739,6 @@ namespace Bakkum
         {
             if (tb != textBox) return;
             EndText(keep);
-            // Esc는 쓰던 글만 버리고 그리기는 계속: 키가 다시 이 창으로 오게
-            if (!preview && IsActive) Focus();
         }
 
         /// 쓰던 글을 마친다(keep: 남길지). 쓰는 중이 아니면 아무것도 하지 않는다.
@@ -749,6 +752,8 @@ namespace Bakkum
             if (mode == "draw") Cursor = Cursors.Cross;
             UpdateHint();
             stage.InvalidateVisual();
+            // 마친 뒤(Esc는 쓰던 글만 버리고 그리기는 계속) 키가 다시 이 창으로 오게
+            if (!preview && !finished && IsActive) Focus();
         }
 
         bool InText(object source)
@@ -774,7 +779,9 @@ namespace Bakkum
                     Widen(k == Key.Up ? 1 : -1);
                     return true;
                 }
+                // 칸에 고른 글자가 있으면 Ctrl+C는 그 글자 복사(칸의 일). Ctrl+X·V·A도 늘 칸의 일.
                 if (!(ctrl && (k == Key.C || k == Key.S))) return false;
+                if (k == Key.C && !shift && textBox.SelectionLength > 0) return false;
                 EndText(true);
             }
             if (k == Key.F1)

@@ -436,8 +436,10 @@ namespace Bakkum
             double px, py;
             CapPaint.Pads(m, out px, out py);
             var box = CapPaint.TextBox(m);
-            m.X1 = m.X2 = p.X - px;
-            m.Y1 = m.Y2 = p.Y - box.Height / 2;
+            // 칸이 그림 밖으로 나가지 않게: 위·왼쪽은 0부터, 오른쪽·아래 끝에서는 한 글자 너비·한 줄 높이만큼은 안쪽에
+            double x = Math.Min(p.X - px, ImgW - size - px * 2), y = Math.Min(p.Y - box.Height / 2, ImgH - box.Height);
+            m.X1 = m.X2 = Math.Max(0, x);
+            m.Y1 = m.Y2 = Math.Max(0, y);
             return m;
         }
 
@@ -542,6 +544,8 @@ namespace Bakkum
             // 다 쓴 글자(FormattedText)와 같은 글자 모양으로 그린다(창은 화면 픽셀 맞춤 글자를 쓴다)
             TextOptions.SetTextFormattingMode(tb, TextFormattingMode.Ideal);
             StyleText(tb, m, k);
+            // 창은 입력기를 꺼 두므로(도구 키가 한글 조합으로 새지 않게) 칸에서만 켠다
+            InputMethod.SetIsInputMethodEnabled(tb, true);
             tb.PreviewKeyDown += delegate (object s, KeyEventArgs e)
             {
                 var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
