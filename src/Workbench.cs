@@ -92,6 +92,10 @@ namespace Bakkum
                     return AskDraft(job);
                 case "ai/slides":
                     return AskDeck(job);
+                case "photo/cut":
+                    // 모델을 받지 않았으면 결과 창과 같은 글로 묻는다. 받기는 일을 시작한 뒤 알림에서 하고, 알림을 닫으면 멈춘다.
+                    if (previewing) return false;
+                    return CaptureModels.AskDownload(null, Theme.HueOf("photo"), "cut", CaptureModels.Cut, "배경 지우기", "알림의 닫기(×)를 누르면");
             }
             return true;
         }

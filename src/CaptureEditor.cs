@@ -2979,7 +2979,7 @@ namespace Bakkum
             var img = Output();
             if (img == null) return;
             if (!img.IsFrozen && img.CanFreeze) img.Freeze();
-            if (!CaptureModels.Ready(m) && Dialog.Ask(this, H, glyph, m.Words.Object + " 받을까요?", CaptureModels.AskBody(m), null, "그만두기", "받고 " + title) != 1) return;
+            if (!CaptureModels.AskDownload(this, H, glyph, m, title)) return;
             reading = true;
             aiBusy = true;
             aiCancel = false;

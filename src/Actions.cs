@@ -315,6 +315,7 @@ namespace Bakkum
                     if (usable.Count >= 2) opts.Add(new ActionOption("collage", "콜라주", "여러 장을 한 장에"));
                     if (usable.Any(f => Formats.Ext(f) != ".svg"))
                     {
+                        opts.Add(new ActionOption("cut", "배경 지우기", "주인공만 남기기"));
                         opts.Add(new ActionOption("strip", "정보 지우기", "찍은 장소·기기"));
                         opts.Add(new ActionOption("report", "정보 보기", "글자 파일로 저장"));
                     }

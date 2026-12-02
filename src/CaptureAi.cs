@@ -122,14 +122,25 @@ namespace Bakkum
             if (Directory.Exists(Folder)) Directory.Delete(Folder, true);
         }
 
-        /// 처음 받기 전에 묻는 글: 받는 곳·원래 모델·라이선스·크기·이어 받기
-        public static string AskBody(CaptureModel m)
+        /// 처음 받기 전에 묻는 글: 받는 곳·원래 모델·라이선스·크기·이어 받기. stop: 멈추는 법(결과 창은 Esc, 사진 손질은 알림의 닫기)
+        public static string AskBody(CaptureModel m, string stop = "Esc를 누르면")
         {
             return "처음 한 번만 받아요. 받은 뒤에는 인터넷 없이 이 PC 안에서 돌아가고, 그림은 PC 밖으로 나가지 않아요.\n\n"
                 + "• 받는 곳: " + m.Source + "\n"
                 + "• 원래 모델: " + m.Origin + " (" + m.License + " 라이선스)\n"
                 + "• 크기: 약 " + WhisperModels.Words(m.Size) + "\n"
-                + "• 받다가 Esc를 누르면 멈추고, 다음에 이어서 받아요. 받은 모델은 결과 창의 [더 보기]에서 지울 수 있어요.";
+                + "• 받다가 " + stop + " 멈추고, 다음에 이어서 받아요. 받은 모델은 결과 창의 [더 보기]에서 지울 수 있어요.";
+        }
+
+        /// 시험용: 받을지 묻는 창 대신 답한다
+        internal static Func<CaptureModel, bool> AnswerForTest;
+
+        /// 받지 않은 모델이면 받을지 묻는다(결과 창과 사진 손질이 같은 글로). 받아 두었거나 [받고 …]를 고르면 true.
+        public static bool AskDownload(System.Windows.Window owner, Hue hue, string glyph, CaptureModel m, string title, string stop = "Esc를 누르면")
+        {
+            if (Ready(m)) return true;
+            if (AnswerForTest != null) return AnswerForTest(m);
+            return Dialog.Ask(owner, hue, glyph, m.Words.Object + " 받을까요?", AskBody(m, stop), null, "그만두기", "받고 " + title) == 1;
         }
 
         /// 받기 → 확인. report(할 일, 0~1). 멈추면 OperationCanceledException(받던 파일은 남겨 두어 다음에 이어 받는다).
