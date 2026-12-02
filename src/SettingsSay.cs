@@ -154,12 +154,7 @@ namespace Bakkum
             addRow.Children.Add(add);
             sayNew = new TextBox { Style = Theme.GetStyle("TextField"), Height = 44, MaxLength = SayList.MaxLength, Tag = "새 문장 쓰기" };
             System.Windows.Automation.AutomationProperties.SetName(sayNew, "새 문장");
-            sayNew.KeyDown += delegate (object sender, KeyEventArgs e)
-            {
-                if (e.Key != Key.Enter) return;
-                AddSayPhrase();
-                e.Handled = true;
-            };
+            SayOnEnter(sayNew, AddSayPhrase);
             addRow.Children.Add(sayNew);
             stack.Children.Add(addRow);
 
@@ -185,7 +180,8 @@ namespace Bakkum
             }
             for (int i = 0; i < list.Count; i++)
             {
-                int at = i;
+                // 줄 번호 대신 줄의 글로 찾는다(그새 목록이 바뀌어도 다른 문장을 덮어쓰거나 지우지 않게). 고치면 새 글로 바뀐다.
+                string orig = list[i];
                 var row = new DockPanel { Margin = new Thickness(0, i == 0 ? 0 : 8, 0, 0) };
                 var num = Theme.Text(i < 9 ? (i + 1).ToString() : "", 14, FontWeights.Bold, Theme.Ink3);
                 num.Width = 24;
@@ -197,8 +193,7 @@ namespace Bakkum
                 del.Click += delegate
                 {
                     var now = SayList.Get(s);
-                    if (at >= now.Count) return;
-                    now.RemoveAt(at);
+                    if (!now.Remove(orig)) return;
                     SaySavePhrases(now, null);
                 };
                 DockPanel.SetDock(del, Dock.Right);
@@ -208,31 +203,49 @@ namespace Bakkum
                 Action commit = delegate
                 {
                     var now = SayList.Get(s);
-                    if (at >= now.Count) return;
+                    int at = now.IndexOf(orig);
+                    if (at < 0) return;
                     string text = SayList.Clean(box.Text);
-                    if (text == now[at]) return;
+                    if (text == orig) return;
                     string why = SayList.Problem(now, text, at);
                     if (why != null)
                     {
                         // 고칠 수 없는 글이면 원래 글로 돌려놓고 까닭을 알린다
-                        box.Text = now[at];
+                        box.Text = orig;
                         SayNote(why);
                         return;
                     }
                     now[at] = text;
-                    SaySavePhrases(now, null);
+                    orig = text;
+                    box.Text = text;
+                    // 줄을 다시 그리지 않는다(칸을 나오며 누른 [X]·다른 칸이 그대로 눌리게)
+                    SayList.Save(now, this);
+                    SayNote(null);
                 };
                 box.LostKeyboardFocus += delegate { commit(); };
-                box.KeyDown += delegate (object sender, KeyEventArgs e)
-                {
-                    if (e.Key != Key.Enter) return;
-                    commit();
-                    e.Handled = true;
-                };
+                SayOnEnter(box, commit);
                 row.Children.Add(box);
                 sayRows.Children.Add(row);
             }
             if (sayCount != null) sayCount.Text = list.Count + " / " + SayList.Max + "개";
+        }
+
+        /// Enter로 action. 한글을 조합하던 중의 Enter는 IME가 마지막 글자를 칸에 넣게 두고, 넣은 뒤에 한 번만 부른다(대신 말하기 창과 같다).
+        void SayOnEnter(TextBox box, Action action)
+        {
+            bool queued = false;
+            box.PreviewKeyDown += delegate (object sender, KeyEventArgs e)
+            {
+                if (CaptureKeys.RealKey(e) != Key.Enter || Keyboard.Modifiers != ModifierKeys.None) return;
+                if (e.Key == Key.Enter) e.Handled = true;
+                if (queued) return;
+                queued = true;
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(delegate
+                {
+                    queued = false;
+                    action();
+                }));
+            };
         }
 
         void AddSayPhrase()
@@ -279,6 +292,11 @@ namespace Bakkum
         internal TextBox SayRowBoxForTest(int i)
         {
             return sayRows.Children.OfType<DockPanel>().ElementAt(i).Children.OfType<TextBox>().First();
+        }
+
+        internal Button SayRowDeleteForTest(int i)
+        {
+            return sayRows.Children.OfType<DockPanel>().ElementAt(i).Children.OfType<Button>().First();
         }
 
         internal void SayAddForTest(string text)

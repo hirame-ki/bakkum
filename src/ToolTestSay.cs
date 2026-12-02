@@ -27,16 +27,22 @@ namespace Bakkum
                 SayKeyChecks();
                 SayCacheChecks();
                 SayWindowChecks();
+                SayPlaceChecks();
+                SayOrderChecks();
+                SayNaturalChecks();
                 SaySettingsWindowChecks();
                 SayRealVoiceCheck();
                 SayPictures();
             }
             finally
             {
-                SaySound.MakeForTest = null;
+                SaySound.SynthForTest = null;
                 SaySound.PlayForTest = null;
                 SaySound.StopForTest = null;
+                SaySound.ResetNatural();
                 SayWindow.ScreenForTest = null;
+                SayWindow.ActiveForTest = null;
+                SayWindow.FailForTest = false;
                 CaptureKeys.StartHookForTest = null;
                 CaptureKeys.ActiveForTest = null;
                 SettingsWindow.Demo = false;
@@ -122,32 +128,85 @@ namespace Bakkum
                 ed.Close();
             }
 
-            // 단축키로 열고, 한 번 더 누르면 닫는다(화면 밖, 포커스를 가져가지 않음)
+            // 단축키로 열고, 앞에 있을 때 한 번 더 누르면 닫는다(화면 밖, 포커스를 가져가지 않음)
             SayWindow.ScreenForTest = new Rect(-21000, -21000, 1600, 900);
-            SaySound.MakeForTest = SayFakeMake(new List<string>(), null, null);
+            SaySound.SynthForTest = SayFakeSynth(new List<string>(), null, null);
             try
             {
                 CaptureKeys.Fire("say");
                 PumpUi(150);
                 var opened = SayWindow.CurrentForTest;
                 bool shown = opened != null && opened.IsVisible && opened.Left < -15000;
+                SayWindow.ActiveForTest = delegate { return true; };
                 CaptureKeys.Fire("say");
                 PumpUi(80);
-                Check("단축키: 누르면 창이 뜨고, 한 번 더 누르면 닫힌다", shown && SayWindow.CurrentForTest == null && opened.ClosedForTest, opened == null ? "안 뜸" : opened.Left + "," + opened.Top);
+                Check("단축키: 누르면 창이 뜨고, 창이 앞에 있을 때 한 번 더 누르면 닫힌다", shown && SayWindow.CurrentForTest == null && opened.ClosedForTest, opened == null ? "안 뜸" : opened.Left + "," + opened.Top);
+
+                // 뒤에 있으면 닫지 않고 앞으로(번호 키가 먹게). 알림 영역 메뉴('대신 말하기 닫기')는 늘 닫는다.
+                SayWindow.ActiveForTest = delegate { return false; };
+                CaptureKeys.Fire("say");
+                PumpUi(80);
+                var again = SayWindow.CurrentForTest;
+                CaptureKeys.Fire("say");
+                PumpUi(80);
+                bool kept = again != null && SayWindow.CurrentForTest == again && !again.ClosedForTest;
+                SayWindow.Toggle(true);
+                PumpUi(80);
+                Check("단축키: 창이 뒤에 있으면 닫지 않고 그대로 두고(앞으로), 알림 영역 메뉴는 닫는다", kept && SayWindow.CurrentForTest == null && again.ClosedForTest, kept.ToString());
+
+                // 여는 도중에 예외가 나도 프로그램이 꺼지지 않는다
+                SayWindow.FailForTest = true;
+                bool threw = false;
+                try { SayWindow.Toggle(); }
+                catch { threw = true; }
+                SayWindow.FailForTest = false;
+                Check("꺼짐 방지: 창을 여는 도중에 예외가 나도 기록과 알림으로 끝난다", !threw && SayWindow.CurrentForTest == null, null);
             }
             finally
             {
+                SayWindow.ActiveForTest = null;
+                SayWindow.FailForTest = false;
                 if (SayWindow.CurrentForTest != null) SayWindow.CurrentForTest.Close();
             }
         }
 
         static void SayCacheChecks()
         {
-            string a = VTts.CachePath("조용히 하세요.", null, SaySound.Rate);
-            string a2 = VTts.CachePath("조용히 하세요.", null, SaySound.Rate);
-            string b = VTts.CachePath("조용히 하세요.", "st:F1", SaySound.Rate);
-            string c = VTts.CachePath("자리에 앉으세요.", null, SaySound.Rate);
+            string a = SaySound.PathOf("조용히 하세요.", null, true);
+            string a2 = SaySound.PathOf("조용히 하세요.", null, true);
+            string b = SaySound.PathOf("조용히 하세요.", "st:F1", true);
+            string c = SaySound.PathOf("자리에 앉으세요.", null, true);
+            string once = SaySound.PathOf("조용히 하세요.", null, false);
             Check("소리 캐시: 글·목소리가 같으면 같은 파일, 다르면 다른 파일", a == a2 && a != b && a != c && a.EndsWith(".wav") && a.StartsWith(AppInfo.CacheDir), Path.GetFileName(a));
+            // 영상 편집의 자막 음성(cache\voice)과 같은 글·목소리·빠르기라도 다른 폴더라, 문장을 지울 때 그쪽 파일을 지우지 않는다
+            string video = VTts.CachePath("조용히 하세요.", null, SaySound.Rate);
+            Check("소리 캐시: 목록 문장은 영상 편집 캐시와 나뉜 자리, 글 칸에 쓴 글은 잠깐 두는 자리", Path.GetDirectoryName(a) != Path.GetDirectoryName(video) && Path.GetDirectoryName(once) == SaySound.OnceDir && Path.GetDirectoryName(a) != SaySound.OnceDir && Path.GetFileName(a) == Path.GetFileName(video),
+                Path.GetDirectoryName(a));
+
+            // 반쯤 쓴 WAV: 쓰다가 실패하면 소리 파일도 .tmp도 남지 않는다
+            SaySound.SynthForTest = delegate (string text, string voice, string path)
+            {
+                File.WriteAllBytes(path, new byte[100]);
+                throw new IOException("쓰다가 끊김");
+            };
+            bool failed = false;
+            try
+            {
+                string note;
+                SaySound.Make("쓰다가 끊긴 문장", null, true, out note);
+            }
+            catch (IOException) { failed = true; }
+            string half = SaySound.PathOf("쓰다가 끊긴 문장", null, true);
+            Check("반쯤 쓴 WAV: 임시 이름(.tmp)에 다 쓴 뒤 옮겨서, 도중에 실패하면 아무 파일도 남지 않는다", failed && !File.Exists(half) && !File.Exists(half + ".tmp") && !SaySound.Ready("쓰다가 끊긴 문장", null, true), null);
+            SaySound.SynthForTest = SayFakeSynth(new List<string>(), null, null);
+            string made;
+            {
+                string note;
+                made = SaySound.Make("다 쓴 문장", null, true, out note);
+            }
+            Check("반쯤 쓴 WAV: 다 쓴 소리는 제 이름으로 옮기고 .tmp는 남지 않는다", made == SaySound.PathOf("다 쓴 문장", null, true) && File.Exists(made) && !File.Exists(made + ".tmp"), null);
+            File.Delete(made);
+            SaySound.SynthForTest = null;
             Check("소리 길이: 48kHz 두 줄 WAV의 바이트로 어림한다", Math.Abs(SaySound.Length(SayFakeWav("길이", 1.5)).TotalSeconds - 1.5) < 0.01 && SaySound.Length(P("없는 파일.wav")) == TimeSpan.Zero, null);
         }
 
@@ -162,15 +221,16 @@ namespace Bakkum
             return path;
         }
 
-        /// 가짜 소리 만들기: 부른 글을 적고, block 글이면 hold가 풀릴 때까지 기다린다
-        static Func<string, string, string> SayFakeMake(List<string> calls, string block, ManualResetEvent hold)
+        /// 가짜 소리 만들기: 부른 글을 적고, block 글이면 hold가 풀릴 때까지 기다린 뒤 2초짜리 빈 WAV를 쓴다
+        static Action<string, string, string> SayFakeSynth(List<string> calls, string block, ManualResetEvent hold)
         {
-            return delegate (string text, string voice)
+            return delegate (string text, string voice, string path)
             {
                 lock (calls) calls.Add(text);
                 if (block != null && text == block && hold != null) hold.WaitOne(5000);
                 if (text == "만들기 실패") throw new UserFacingException(SaySound.NoKorean);
-                return SayFakeWav("소리", 2);
+                if (text == "☆☆") throw new UserFacingException("읽을 글이 없어요.");
+                using (var f = File.Create(path)) f.SetLength(44 + 2 * 48000 * 4);
             };
         }
 
@@ -183,7 +243,7 @@ namespace Bakkum
             var calls = new List<string>();
             var hold = new ManualResetEvent(false);
             const string slow = "물 마시고 올게요.";
-            SaySound.MakeForTest = SayFakeMake(calls, slow, hold);
+            SaySound.SynthForTest = SayFakeSynth(calls, slow, hold);
             var plays = new List<string>();
             string playFail = null;
             SaySound.PlayForTest = delegate (string wav)
@@ -204,8 +264,8 @@ namespace Bakkum
             try
             {
                 // 열자마자 목록 소리를 미리 만든다
-                Pump(delegate { return SayList.Defaults.All(x => SaySound.Ready(x, null)); }, 3000);
-                Check("창: 처음 문장 다섯 개가 큰 단추로, 화면 안에 놓이고 미리 만들어 둔다", w.PhrasesForTest.Count == 5 && w.ButtonForTest(0).ActualHeight >= 56 && w.Left < -15000 && w.Top < -15000 && SayList.Defaults.All(x => SaySound.Ready(x, null)),
+                Pump(delegate { return SayList.Defaults.All(x => SaySound.Ready(x, null, true)); }, 3000);
+                Check("창: 처음 문장 다섯 개가 큰 단추로, 화면 안에 놓이고 미리 만들어 둔다", w.PhrasesForTest.Count == 5 && w.ButtonForTest(0).ActualHeight >= 56 && w.Left < -15000 && w.Top < -15000 && SayList.Defaults.All(x => SaySound.Ready(x, null, true)),
                     w.ButtonForTest(0).ActualHeight + " · " + w.Left + "," + w.Top);
                 Check("창: 긴 문장은 한 줄에 줄임표로", w.PhraseTextForTest(0).TextTrimming == TextTrimming.CharacterEllipsis && w.PhraseTextForTest(0).TextWrapping == TextWrapping.NoWrap && w.ListMaxHeightForTest <= 900 - 200, null);
 
@@ -237,6 +297,7 @@ namespace Bakkum
                 box.Text = "숙제는 내일까지";
                 Pump(delegate { return plays.Count > 2; }, 2000);
                 Check("글 칸: Enter를 누르면 쓴 글을 말한다(마지막 글자까지)", plays.Count == 3 && w.SpeakingForTest == "숙제는 내일까지" && calls.Contains("숙제는 내일까지") && !calls.Contains("숙제는 내일까") && w.PhrasesForTest.Count == 5, w.SpeakingForTest);
+                Check("글 칸: 목록에 없는 글의 소리는 오래 두는 캐시가 아니라 잠깐 두는 자리에", SaySound.Ready("숙제는 내일까지", null, false) && !SaySound.Ready("숙제는 내일까지", null, true), null);
 
                 // [+]: 쓴 문장을 목록에 더한다(설정에 남는다). 만드는 데 오래 걸리면 '준비 중', 새로 누르면 앞의 것은 버린다.
                 box.Text = slow;
@@ -264,8 +325,10 @@ namespace Bakkum
                 Check("[+]: 빈 칸이면 쓰라고 알린다", w.PhrasesForTest.Count == 6 && w.StatusForTest.Contains("써 주세요"), w.StatusForTest);
 
                 // 지우기
+                bool hadSound = SaySound.Ready("조용히 하세요.", null, true);
                 w.RemoveForTest(0);
                 Check("지우기: 그 문장만 빠지고 번호가 당겨지며 설정에 남는다", w.PhrasesForTest.Count == 5 && w.PhrasesForTest[0] == "자리에 앉으세요." && st.SayPhrases.Count == 5 && st.SayPhrases[0] == "자리에 앉으세요.", string.Join("/", w.PhrasesForTest));
+                Check("지우기: 지운 문장의 소리 파일도 지운다", hadSound && !SaySound.Ready("조용히 하세요.", null, true) && SaySound.Ready("자리에 앉으세요.", null, true), null);
 
                 // 소리를 못 낼 때·만들지 못할 때: 꺼지지 않고 창에 한 줄로
                 playFail = SaySound.NoDevice;
@@ -286,8 +349,10 @@ namespace Bakkum
                 Check("다 지우면 빈 목록이 남고, 번호 키는 아무것도 말하지 않는다", st.SayPhrases != null && st.SayPhrases.Count == 0 && SayList.Get(st).Count == 0 && k1 && plays.Count == playsNow, null);
 
                 // 말하는 중이 아니면 Esc로 닫는다
+                bool onceThere = Directory.Exists(SaySound.OnceDir) && Directory.GetFiles(SaySound.OnceDir).Length > 0;
                 w.HandleKey(Key.Escape, ModifierKeys.None, false);
                 Check("Esc: 말하는 중이 아니면 창을 닫는다", w.ClosedForTest, null);
+                Check("창을 닫으면 글 칸에 쓴 글의 소리를 지운다", onceThere && !Directory.Exists(SaySound.OnceDir), onceThere.ToString());
             }
             finally
             {
@@ -315,6 +380,125 @@ namespace Bakkum
             st.SayPhrases = null;
         }
 
+        /// 창 자리: 처음 한 번만 가운데. 그 뒤로 높이가 바뀌어도 옮겨 둔 자리를 지키고, 아래로 넘칠 때만 위로 민다.
+        static void SayPlaceChecks()
+        {
+            var st = AppSettings.Current;
+            st.SayPhrases = null;
+            var area = new Rect(-21000, -21000, 1600, 900);
+            SayWindow.ScreenForTest = area;
+            SaySound.SynthForTest = SayFakeSynth(new List<string>(), null, null);
+            var k = SayWindow.Keep(area, new Point(-20970, -20960), new Size(460, 500));
+            var low = SayWindow.Keep(area, new Point(-20970, -20300), new Size(460, 500));
+            Check("자리: 높이가 바뀌면 옮겨 둔 자리 그대로, 아래로 넘칠 때만 위로", k.X == -20970 && k.Y == -20960 && low.X == -20970 && low.Y == -21000 + 900 - 500 - 8, k + " / " + low);
+            var w = SayWindow.ForTest();
+            w.ShowActivated = false;
+            w.Show();
+            try
+            {
+                PumpUi(150);
+                w.Left = -20970;
+                w.Top = -20960;
+                double h = w.ActualHeight;
+                w.BoxForTest.Text = "구석에서 더한 문장";
+                w.AddForTest();
+                PumpUi(150);
+                bool stay = w.ActualHeight > h && w.Left == -20970 && w.Top == -20960;
+                w.Top = -21000 + 900 - w.ActualHeight - 10;
+                w.BoxForTest.Text = "아래에서 더한 문장";
+                w.AddForTest();
+                PumpUi(150);
+                Check("자리: 구석으로 옮긴 창은 문장을 더해도 가운데로 돌아가지 않고, 아래로 넘치면 위로만 민다", stay && w.Left == -20970 && w.Top + w.ActualHeight <= area.Bottom - 7.5,
+                    w.Left + "," + w.Top + " · " + w.ActualHeight);
+            }
+            finally
+            {
+                w.Close();
+                st.SayPhrases = null;
+            }
+        }
+
+        /// 미리 만들기 중에 누르면: 하던 한 문장만 마치고 누른 문장을 먼저, 연달아 누르면 마지막 것만. 말이 시작되면 남은 미리 만들기를 잇는다.
+        /// 한 문장이 안 되면(읽을 글 없음) 그 문장만 건너뛴다.
+        static void SayOrderChecks()
+        {
+            var st = AppSettings.Current;
+            st.SayPhrases = new List<string> { "가 문장", "나 문장", "☆☆", "라 문장", "마 문장" };
+            SayWindow.ScreenForTest = new Rect(-21000, -21000, 1600, 900);
+            var calls = new List<string>();
+            var hold = new ManualResetEvent(false);
+            SaySound.SynthForTest = SayFakeSynth(calls, "가 문장", hold);
+            var plays = new List<string>();
+            SaySound.PlayForTest = delegate (string wav)
+            {
+                plays.Add(wav);
+                return null;
+            };
+            SaySound.StopForTest = delegate { };
+            var w = SayWindow.ForTest();
+            w.ShowActivated = false;
+            w.Show();
+            try
+            {
+                Pump(delegate { lock (calls) return calls.Contains("가 문장"); }, 2000);
+                w.HandleKey(Key.D4, ModifierKeys.None, false);
+                w.HandleKey(Key.D5, ModifierKeys.None, false);
+                PumpUi(80);
+                hold.Set();
+                Pump(delegate { return plays.Count > 0; }, 3000);
+                Pump(delegate { return SaySound.Ready("라 문장", null, true) && SaySound.Ready("나 문장", null, true); }, 3000);
+                PumpUi(80);
+                List<string> got;
+                lock (calls) got = calls.ToList();
+                Check("차례: 미리 만들기 중에 누르면 하던 한 문장 뒤에 누른 문장을 먼저, 연달아 누르면 마지막 것만 만들어 말한다", got.Count >= 2 && got[0] == "가 문장" && got[1] == "마 문장" && got.IndexOf("라 문장") > 1 && plays.Count == 1 && w.SpeakingForTest == "마 문장",
+                    string.Join(",", got) + " · " + plays.Count + "번");
+                Check("미리 만들기: 읽을 글이 없는 문장 하나는 건너뛰고 나머지는 만든다(창을 열 때 알리지 않는다)", got.Contains("☆☆") && SaySound.Ready("나 문장", null, true) && SaySound.Ready("라 문장", null, true) && !SaySound.Ready("☆☆", null, true) && w.StatusForTest == "",
+                    w.StatusForTest);
+                w.HandleKey(Key.D3, ModifierKeys.None, false);
+                Pump(delegate { return w.StatusForTest.Length > 0; }, 2000);
+                Check("미리 만들기: 건너뛴 문장은 누를 때 까닭을 알린다", w.StatusForTest.Contains("읽을 글"), w.StatusForTest);
+            }
+            finally
+            {
+                hold.Set();
+                w.Close();
+                SaySound.PlayForTest = null;
+                SaySound.StopForTest = null;
+                st.SayPhrases = null;
+            }
+        }
+
+        /// 자연스러운 목소리가 한 번 안 되면 창을 닫거나 목소리를 바꿀 때까지 윈도우 목소리로, 알림은 처음 한 번만
+        static void SayNaturalChecks()
+        {
+            var used = new List<string>();
+            SaySound.SynthForTest = delegate (string text, string voice, string path)
+            {
+                used.Add(voice ?? "윈도우");
+                if (NaturalVoices.IsNatural(voice)) throw new NaturalVoiceException("자연스러운 목소리를 열지 못했어요.", "시험이라서");
+                using (var f = File.Create(path)) f.SetLength(44 + 4800);
+            };
+            SaySound.ResetNatural();
+            string n1, n2, n3;
+            SaySound.Make("첫 문장", "st:F1", false, out n1);
+            SaySound.Make("둘째 문장", "st:F1", false, out n2);
+            bool broken = SaySound.NaturalBroken;
+            SaySound.ResetNatural();
+            SaySound.Make("셋째 문장", "st:F1", false, out n3);
+            Check("자연스러운 목소리: 한 번 안 되면 다음부터 바로 윈도우 목소리로, 알림은 한 번만. 다시 써 보면 또 해 본다", string.Join(",", used) == "st:F1,윈도우,윈도우,st:F1,윈도우" && n1 != null && n2 == null && n3 != null && broken,
+                string.Join(",", used));
+            SayWindow.ScreenForTest = new Rect(-21000, -21000, 1600, 900);
+            var w = SayWindow.ForTest();
+            w.ShowActivated = false;
+            w.Show();
+            PumpUi(60);
+            bool stillBroken = SaySound.NaturalBroken;
+            w.Close();
+            Check("자연스러운 목소리: 창을 닫으면 다시 써 본다", stillBroken && !SaySound.NaturalBroken, null);
+            SaySound.ClearOnce();
+            SaySound.SynthForTest = null;
+        }
+
         static void SaySettingsWindowChecks()
         {
             var st = AppSettings.Current;
@@ -324,6 +508,12 @@ namespace Bakkum
             SettingsWindow.Demo = true;
             SettingsWindow.DemoState = "";
             var w = new SettingsWindow("say");
+            // 키 누름을 흉내 내려고 화면 밖에 띄운다(포커스를 가져가지 않음)
+            w.WindowStartupLocation = WindowStartupLocation.Manual;
+            w.Left = -21000;
+            w.Top = -21000;
+            w.ShowActivated = false;
+            w.Show();
             try
             {
                 Check("설정 창: '대신 말하기' 쪽에 단축키 Ctrl + Alt + M과 문장 다섯 줄", Array.IndexOf(SettingsWindow.PageIds, "say") >= 0 && w.CaptureKeyTextForTest("say") == "Ctrl + Alt + M" && w.SayRowCountForTest == 5 && w.SayRowBoxForTest(0).Text == "조용히 하세요.",
@@ -333,6 +523,29 @@ namespace Bakkum
                 bool dup = w.SayNoteForTest.Contains("이미") && w.SayRowCountForTest == 5;
                 w.SayAddForTest("손을 씻고 오세요.");
                 Check("설정 창: 같은 규칙으로 더한다(겹친 문장은 알림)", dup && w.SayRowCountForTest == 6 && SayList.Get(st).Count == 6, w.SayNoteForTest);
+
+                // 한글 조합 중 Enter: 마지막 글자가 늦게 들어와도 한 번에 고친다. 줄을 다시 그리지 않는다.
+                var b0 = w.SayRowBoxForTest(0);
+                b0.Text = "조용히 해 주세";
+                b0.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(b0), 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                b0.Text = "조용히 해 주세요.";
+                PumpUi(80);
+                Check("설정 창: 문장 칸에서 한글 조합 중 Enter도 마지막 글자까지 한 번에 고친다", SayList.Get(st)[0] == "조용히 해 주세요." && w.SayRowBoxForTest(0) == b0 && SayList.Get(st).Count == 6, SayList.Get(st)[0]);
+
+                // 그새 목록이 바뀌어도(앞에 문장이 끼어듦) [X]는 줄 번호가 아니라 그 줄의 글을 지운다
+                st.SayPhrases = new[] { "끼어든 문장" }.Concat(SayList.Get(st)).ToList();
+                w.SayRowDeleteForTest(0).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                var left = SayList.Get(st);
+                Check("설정 창: 지우기는 줄 번호가 아니라 그 줄의 글로 찾는다(다른 문장을 지우지 않는다)", left.Count == 6 && left[0] == "끼어든 문장" && !left.Contains("조용히 해 주세요."), string.Join("/", left));
+
+                // 글을 고친 채 [X]를 누르면: 칸을 나오며 고친 글이 남고, 줄을 다시 그리지 않아 누른 [X]가 그대로 눌린다
+                var b1 = w.SayRowBoxForTest(1);
+                var x1 = w.SayRowDeleteForTest(1);
+                b1.Text = "고친 뒤 지울 문장";
+                b1.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, b1, x1) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+                bool edited = SayList.Get(st).Contains("고친 뒤 지울 문장") && w.SayRowDeleteForTest(1) == x1 && x1.Parent != null;
+                x1.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Check("설정 창: 글을 고친 채 [X]를 누르면 첫 클릭에 그 줄이 지워진다", edited && !SayList.Get(st).Contains("고친 뒤 지울 문장") && SayList.Get(st).Count == 5, string.Join("/", SayList.Get(st)));
                 w.TakeKey("say", Key.Enter, ModifierKeys.None, false);
                 w.TakeKey("say", Key.K, ModifierKeys.Control | ModifierKeys.Alt, false);
                 w.TakeKey("say", Key.K, ModifierKeys.Control | ModifierKeys.Alt, true);
@@ -341,7 +554,7 @@ namespace Bakkum
                 st.SayVoice = "st:F2";
                 SettingsWindow.Demo = false;
                 w.Close();
-                Check("설정 창: X로 닫으면 목소리·단축키는 열 때 값으로, 문장은 그대로", (st.SayVoice ?? "") == "" && CaptureKeys.TextOf("say") == "Ctrl+Alt+M" && SayList.Get(st).Count == 6, st.SayVoice + " · " + CaptureKeys.TextOf("say"));
+                Check("설정 창: X로 닫으면 목소리·단축키는 열 때 값으로, 문장은 그대로", (st.SayVoice ?? "") == "" && CaptureKeys.TextOf("say") == "Ctrl+Alt+M" && SayList.Get(st).Count == 5, st.SayVoice + " · " + CaptureKeys.TextOf("say"));
             }
             finally
             {
@@ -356,7 +569,7 @@ namespace Bakkum
         /// 소리를 내지 않고, 윈도우 한국어 목소리로 WAV가 만들어지는지(파일 길이)만 본다
         static void SayRealVoiceCheck()
         {
-            SaySound.MakeForTest = null;
+            SaySound.SynthForTest = null;
             if (!SaySound.HasKoreanVoice())
             {
                 Cli.Print("       참고: 이 PC에 한국어 윈도우 목소리가 없어 진짜 소리 만들기는 건너뜀");
@@ -366,14 +579,19 @@ namespace Bakkum
             {
                 string note;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                string wav = SaySound.Make("시험으로 만든 문장이에요.", null, out note);
+                string wav = SaySound.Make("시험으로 만든 문장이에요.", null, true, out note);
                 long first = sw.ElapsedMilliseconds;
                 sw.Restart();
-                string again = SaySound.Make("시험으로 만든 문장이에요.", null, out note);
+                string again = SaySound.Make("시험으로 만든 문장이에요.", null, true, out note);
                 long second = sw.ElapsedMilliseconds;
                 double secs = SaySound.Length(wav).TotalSeconds;
-                Check("윈도우 목소리: 소리 없이 WAV를 만들고(1~10초), 두 번째는 만든 파일을 다시 쓴다", File.Exists(wav) && secs > 1 && secs < 10 && again == wav && wav == VTts.CachePath("시험으로 만든 문장이에요.", null, SaySound.Rate) && SaySound.Ready("시험으로 만든 문장이에요.", null),
+                Check("윈도우 목소리: 소리 없이 WAV를 만들고(1~10초), 두 번째는 만든 파일을 다시 쓴다", File.Exists(wav) && secs > 1 && secs < 10 && again == wav && wav == SaySound.PathOf("시험으로 만든 문장이에요.", null, true) && !File.Exists(wav + ".tmp") && SaySound.Ready("시험으로 만든 문장이에요.", null, true),
                     Math.Round(secs, 2) + "초 · 처음 " + first + "ms · 다시 " + second + "ms");
+                // 영상 편집이 쓰는 VTts.Speak(캐시 자리에 만들고 다시 씀)는 SpeakTo로 나눈 뒤에도 같게
+                string vt = VTts.Speak("시험으로 만든 문장이에요.", null, SaySound.Rate);
+                string vt2 = VTts.Speak("시험으로 만든 문장이에요.", null, SaySound.Rate);
+                Check("자막 음성(영상 편집): 캐시 자리에 만들고 두 번째는 다시 쓴다(대신 말하기 파일과 따로)", vt == VTts.CachePath("시험으로 만든 문장이에요.", null, SaySound.Rate) && vt2 == vt && File.Exists(vt) && vt != wav && Math.Abs(SaySound.Length(vt).TotalSeconds - secs) < 0.05,
+                    Path.GetFileName(vt));
             }
             catch (Exception ex)
             {

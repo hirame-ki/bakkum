@@ -2,7 +2,7 @@
 // Bakkum - Copyright (C) 2026 hirame.ki, moonsune.zip - additional terms under GPL-3.0 section 7 apply, see NOTICE.txt
 // 대신 말하기: 목이 아플 때 미리 넣어 둔 문장을 스피커로 말해 준다. 단축키(처음 값 Ctrl+Alt+M)·알림 영역에서 작은 창을 연다.
 // 소리는 이 PC 안에서만 만든다(윈도우 한국어 목소리, 또는 받아 둔 자연스러운 목소리). 인터넷으로 보내는 것은 없다.
-// 한 번 만든 소리는 자막 음성과 같은 캐시(VTts.CachePath)에 두고, 글·목소리가 같으면 다시 쓴다.
+// 목록 문장의 소리는 캐시 폴더의 say에 두고 글·목소리가 같으면 다시 쓴다. 글 칸에 쓴 글의 소리는 창을 닫을 때 지운다.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -67,8 +67,14 @@ namespace Bakkum
         public static void Save(List<string> list, object from)
         {
             var s = AppSettings.Current;
+            var old = Get(s);
             s.SayPhrases = new List<string>(list);
-            if (!SettingsWindow.Demo) s.Save();
+            if (!SettingsWindow.Demo)
+            {
+                s.Save();
+                // 지우거나 고쳐서 목록에서 빠진 문장의 소리도 지운다
+                foreach (var gone in old.Except(list)) SaySound.Forget(gone);
+            }
             var h = Changed;
             if (h != null) h(from);
         }
@@ -92,22 +98,35 @@ namespace Bakkum
 
         const uint SND_ASYNC = 0x1, SND_NODEFAULT = 0x2, SND_FILENAME = 0x20000;
 
-        /// 시험용: (글, 목소리) → WAV 경로. 진짜 목소리를 부르지 않는다.
-        internal static Func<string, string, string> MakeForTest;
+        /// 시험용: (글, 목소리, 쓸 자리)에 WAV를 쓴다. 진짜 목소리를 부르지 않는다.
+        internal static Action<string, string, string> SynthForTest;
         /// 시험용: 소리를 내는 대신(못 냈으면 까닭, 냈으면 null)
         internal static Func<string, string> PlayForTest;
         /// 시험용: 멈추는 대신
         internal static Action StopForTest;
 
-        static readonly object gate = new object();
-        static readonly HashSet<string> made = new HashSet<string>();
+        /// 한 번에 하나씩 만든다(미리 만들기와 누른 문장이 같은 파일을 동시에 쓰지 않게). 창은 이것을 잡은 채 차례를 확인한다.
+        internal static readonly object Gate = new object();
         static DateTime until = DateTime.MinValue;
+        /// 자연스러운 목소리가 한 번 안 되면 창을 닫거나 목소리를 바꿀 때까지 윈도우 목소리로(영상 편집 VTts.Batch와 같다)
+        static volatile bool naturalBroken;
 
-        /// 설정의 목소리. 자연스러운 목소리를 고르고도 지금 이 PC에 없으면 윈도우 목소리(null).
+        /// 설정의 목소리. 자연스러운 목소리를 고르고도 지금 이 PC에 없거나 안 되면 윈도우 목소리(null).
         public static string Voice()
         {
             string v = AppSettings.Current.SayVoice;
-            return NaturalVoices.IsNatural(v) && NaturalVoices.Ready() ? v : null;
+            return NaturalVoices.IsNatural(v) && NaturalVoices.Ready() && !naturalBroken ? v : null;
+        }
+
+        internal static bool NaturalBroken
+        {
+            get { return naturalBroken; }
+        }
+
+        /// 자연스러운 목소리를 다시 써 본다(창을 닫을 때·목소리를 바꿀 때)
+        internal static void ResetNatural()
+        {
+            naturalBroken = false;
         }
 
         /// 보여 줄 목소리 이름
@@ -116,53 +135,98 @@ namespace Bakkum
             return NaturalVoices.IsNatural(voice) ? "자연스러운 목소리 · " + NaturalVoices.NameOf(voice) : "윈도우 목소리";
         }
 
-        static string KeyOf(string text, string voice)
+        /// 목록 문장의 소리를 두는 곳. 영상 편집의 캐시(voice)와 나눠서, 문장을 지울 때 영상 편집이 쓰는 파일을 건드리지 않는다.
+        static string KeepDir
         {
-            return (voice ?? "") + "|" + text;
+            get { return Path.Combine(AppInfo.CacheDir, "say"); }
+        }
+
+        /// 글 칸에 쓰고 말한 글(목록에 없는 글)의 소리. 학생 이름이 든 글이 남지 않게 창을 닫을 때·프로그램을 켜고 끌 때 지운다.
+        internal static string OnceDir
+        {
+            get { return Path.Combine(AppInfo.CacheDir, "say-once"); }
+        }
+
+        /// 그 글·목소리의 소리 파일 자리. keep: 목록 문장(오래 둠), 아니면 잠깐 두는 자리.
+        internal static string PathOf(string text, string voice, bool keep)
+        {
+            return Path.Combine(keep ? KeepDir : OnceDir, Path.GetFileName(VTts.CachePath(text, voice, Rate)));
         }
 
         /// 이미 만들어 둔 소리가 있는지(없으면 누를 때 만든다)
-        public static bool Ready(string text, string voice)
+        public static bool Ready(string text, string voice, bool keep)
         {
-            lock (made)
-            {
-                if (made.Contains(KeyOf(text, voice))) return true;
-            }
-            if (MakeForTest != null) return false;
-            try { return File.Exists(VTts.CachePath(text, voice, Rate)); }
+            try { return File.Exists(PathOf(text, voice, keep)); }
             catch { return false; }
         }
 
-        static string Remember(string text, string voice, string wav)
+        /// 목록에서 지운 문장의 소리 파일을 지운다(어느 목소리로 만들었든)
+        internal static void Forget(string text)
         {
-            lock (made) made.Add(KeyOf(text, voice));
-            return wav;
+            var voices = new List<string> { null };
+            voices.AddRange(NaturalVoices.Styles.Select(x => NaturalVoices.Prefix + x));
+            foreach (var v in voices)
+            {
+                try { File.Delete(PathOf(text, v, true)); }
+                catch (Exception ex) { Log.Write("대신 말하기: 지운 문장의 소리 파일을 못 지움 " + ex.GetType().Name); }
+            }
+        }
+
+        /// 잠깐 둔 소리(글 칸에 쓴 글)를 모두 지운다
+        internal static void ClearOnce()
+        {
+            Util.TryDeleteDir(OnceDir);
         }
 
         /// text를 읽은 WAV(없으면 만든다). 오래 걸릴 수 있어 UI 스레드 밖에서 부른다.
-        /// 자연스러운 목소리를 쓰지 못하면 윈도우 목소리로 만들고 note에 알린다.
-        public static string Make(string text, string voice, out string note)
+        /// 자연스러운 목소리를 쓰지 못하면 윈도우 목소리로 만들고, 처음 한 번만 note에 알린다.
+        public static string Make(string text, string voice, bool keep, out string note)
         {
             note = null;
-            // 한 번에 하나씩 만든다(미리 만들기와 누른 문장이 같은 파일을 동시에 쓰지 않게)
-            lock (gate)
+            lock (Gate)
             {
-                var fake = MakeForTest;
-                if (fake != null) return Remember(text, voice, fake(text, voice));
+                if (naturalBroken) voice = null;
+                string path = PathOf(text, voice, keep);
+                if (File.Exists(path)) return path;
                 if (NaturalVoices.IsNatural(voice))
                 {
                     try
                     {
-                        return Remember(text, voice, VTts.Speak(text, voice, Rate));
+                        Write(text, voice, path);
+                        return path;
                     }
                     catch (NaturalVoiceException ex)
                     {
                         Log.Write("대신 말하기: 자연스러운 목소리가 안 돼 윈도우 목소리로(" + ex.Because + ")");
-                        note = "자연스러운 목소리를 쓰지 못해서 윈도우 목소리로 말했어요.";
+                        naturalBroken = true;
+                        note = "자연스러운 목소리를 쓰지 못해서 윈도우 목소리로 말해요.";
+                        path = PathOf(text, null, keep);
+                        if (File.Exists(path)) return path;
                     }
                 }
-                if (!File.Exists(VTts.CachePath(text, null, Rate)) && !HasKoreanVoice()) throw new UserFacingException(NoKorean);
-                return Remember(text, note == null ? voice : null, VTts.Speak(text, null, Rate));
+                if (SynthForTest == null && !HasKoreanVoice()) throw new UserFacingException(NoKorean);
+                Write(text, null, path);
+                return path;
+            }
+        }
+
+        /// 같은 폴더의 임시 이름(.tmp)에 다 쓴 뒤 옮긴다(도중에 꺼져도 반쯤 쓴 WAV가 소리 파일로 남지 않게)
+        static void Write(string text, string voice, string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string tmp = path + ".tmp";
+            try
+            {
+                var fake = SynthForTest;
+                if (fake != null) fake(text, voice, tmp);
+                else VTts.SpeakTo(text, voice, Rate, tmp);
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(tmp, path);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); }
+                catch { }
             }
         }
 
@@ -266,11 +330,14 @@ namespace Bakkum
         readonly Action settingsChanged;
         List<string> phrases;
         Rect work;
-        /// 누른 차례. 새로 누르면 앞에서 만들던 소리는 버린다.
+        /// 누른 차례. 새로 누르면 앞에서 만들던 소리는 버린다. 미리 만들기도 차례가 바뀌면 멈춘다.
         int ticket, prepareTicket;
         /// 지금 말하는(또는 소리를 만드는) 문장
         string speaking;
-        bool waiting, closed, boxQueued;
+        /// 설정에서 본 목소리(바뀌면 자연스러운 목소리를 다시 써 본다)
+        string lastVoice;
+        volatile bool closed;
+        bool waiting, boxQueued, placed;
         int hot = -1;
 
         public static bool IsOpen
@@ -278,20 +345,44 @@ namespace Bakkum
             get { return current != null; }
         }
 
-        /// 단축키·알림 영역: 열려 있으면 닫고, 아니면 연다
+        /// 시험용: 창이 앞에 있는지(IsActive) 대신
+        internal static Func<bool> ActiveForTest;
+        /// 시험용: 창을 여는 도중에 실패하게
+        internal static bool FailForTest;
+
+        /// 단축키: 닫혀 있으면 열고, 앞에 있으면 닫고, 열려 있지만 뒤에 있으면 앞으로 가져온다(번호 키가 먹게)
         public static void Toggle()
         {
-            if (current != null)
+            Toggle(false);
+        }
+
+        /// fromMenu: 알림 영역 메뉴. 열려 있으면 메뉴 글('대신 말하기 닫기')대로 늘 닫는다.
+        /// 예외가 나도 프로그램이 꺼지지 않게 기록과 알림 한 줄로 끝낸다.
+        public static void Toggle(bool fromMenu)
+        {
+            try
             {
-                current.Close();
-                return;
+                if (FailForTest) throw new InvalidOperationException("시험");
+                if (current != null)
+                {
+                    bool active = ActiveForTest != null ? ActiveForTest() : current.IsActive;
+                    if (fromMenu || active) current.Close();
+                    else if (!Cli.Active) current.Activate();
+                    return;
+                }
+                var w = new SayWindow(false);
+                current = w;
+                // 자동 시험에서는 화면 밖에 띄우고 포커스를 가져가지 않는다
+                w.ShowActivated = !Cli.Active;
+                w.Show();
+                if (!Cli.Active) w.Activate();
             }
-            var w = new SayWindow(false);
-            current = w;
-            // 자동 시험에서는 화면 밖에 띄우고 포커스를 가져가지 않는다
-            w.ShowActivated = !Cli.Active;
-            w.Show();
-            if (!Cli.Active) w.Activate();
+            catch (Exception ex)
+            {
+                Log.Write("대신 말하기: 창을 열고 닫지 못함 " + ex.GetType().Name);
+                if (current != null && !current.IsVisible) current = null;
+                App.Notify(Label, "창을 열지 못했어요. 다시 눌러 보고, 계속 안 되면 바꿈을 다시 켜 주세요.", true);
+            }
         }
 
         /// 시험용: 지금 열린 창
@@ -408,14 +499,17 @@ namespace Bakkum
 
             Rebuild();
 
-            // 처음 자리는 어림으로 두고, 크기가 정해지면 마우스가 있는 모니터 가운데로
+            // 처음 자리는 어림으로 두고, 크기가 처음 정해지면 마우스가 있는 모니터 가운데로.
+            // 그 뒤로 높이가 바뀌면(문장을 더하거나 지움) 사용자가 옮겨 둔 자리를 지키고, 화면 아래로 넘칠 때만 위로 민다.
             Left = work.Left + (work.Width - Width) / 2;
             Top = work.Top + work.Height * 0.25;
             SizeChanged += delegate
             {
                 // 그림 확인 때는 찍는 쪽이 화면 밖에 둔다
                 if (preview) return;
-                var at = Place(work, new Size(ActualWidth, ActualHeight));
+                var size = new Size(ActualWidth, ActualHeight);
+                var at = placed ? Keep(WorkHere(), new Point(Left, Top), size) : Place(work, size);
+                placed = true;
                 Left = at.X;
                 Top = at.Y;
             };
@@ -439,8 +533,15 @@ namespace Bakkum
                 Prepare();
             };
             SayList.Changed += listChanged;
+            lastVoice = AppSettings.Current.SayVoice ?? "";
             settingsChanged = delegate
             {
+                string v = AppSettings.Current.SayVoice ?? "";
+                if (v != lastVoice)
+                {
+                    lastVoice = v;
+                    SaySound.ResetNatural();
+                }
                 var t = voiceTag.Child as TextBlock;
                 if (t != null) t.Text = Theme.Keep(SaySound.VoiceName(SaySound.Voice()));
                 Prepare();
@@ -463,6 +564,9 @@ namespace Bakkum
                 SayList.Changed -= listChanged;
                 AppSettings.Changed -= settingsChanged;
                 if (current == this) current = null;
+                SaySound.ResetNatural();
+                // 글 칸에 쓴 글의 소리는 남기지 않는다(만드는 중이던 것은 다음에 켤 때 지운다)
+                SaySound.ClearOnce();
                 // 자연스러운 목소리 엔진이 쥔 메모리(약 1GB)를 돌려준다. 영상 편집이 쓰는 중이면 그대로 둔다.
                 if (NaturalVoiceEngine.Loaded && !Application.Current.Windows.OfType<VideoEditor>().Any()) NaturalVoiceEngine.Release();
             };
@@ -478,12 +582,32 @@ namespace Bakkum
             return new Point(Math.Round(x), Math.Round(y));
         }
 
+        /// 옮겨 둔 자리를 지키고, 화면 아래로 넘칠 때만 위로 민다
+        internal static Point Keep(Rect area, Point at, Size size)
+        {
+            double y = at.Y;
+            if (y + size.Height > area.Bottom - 8) y = Math.Max(area.Top + 8, area.Bottom - size.Height - 8);
+            return new Point(at.X, Math.Round(y));
+        }
+
         /// 마우스가 있는 모니터의 작업 영역(화면 점)
         static Rect MouseWork()
         {
+            return WorkAt(MenuWindow.CursorPx());
+        }
+
+        /// 창 왼쪽 위가 있는 모니터의 작업 영역(화면 점)
+        Rect WorkHere()
+        {
+            double s = MenuWindow.DpiScale();
+            return WorkAt(new System.Drawing.Point((int)((Left + 20) * s), (int)((Top + 20) * s)));
+        }
+
+        static Rect WorkAt(System.Drawing.Point px)
+        {
             if (ScreenForTest != null) return ScreenForTest.Value;
             double s = MenuWindow.DpiScale();
-            var wa = System.Windows.Forms.Screen.FromPoint(MenuWindow.CursorPx()).WorkingArea;
+            var wa = System.Windows.Forms.Screen.FromPoint(px).WorkingArea;
             return new Rect(wa.Left / s, wa.Top / s, wa.Width / s, wa.Height / s);
         }
 
@@ -691,27 +815,38 @@ namespace Bakkum
         {
             SaySound.Stop();
             int my = ++ticket;
+            // 미리 만들기를 멈추고 누른 문장을 먼저 만든다(말이 시작되면 남은 것을 다시 잇는다)
+            prepareTicket++;
             string voice = SaySound.Voice();
+            // 목록 문장만 오래 두고, 글 칸에 쓴 글은 창을 닫을 때 지우는 자리에
+            bool keep = phrases.Contains(text);
             speaking = text;
             waiting = true;
             ShowStatus(null, false);
-            if (!SaySound.Ready(text, voice)) busy.Add(text);
+            if (!SaySound.Ready(text, voice, keep)) busy.Add(text);
             Paint();
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string wav = null, note = null, error = null;
-                try
+                lock (SaySound.Gate)
                 {
-                    wav = SaySound.Make(text, voice, out note);
-                }
-                catch (UserFacingException ex)
-                {
-                    error = ex.Message;
-                }
-                catch (Exception ex)
-                {
-                    Log.Write("대신 말하기: 소리 만들기 실패 " + ex.GetType().Name);
-                    error = "소리를 만들지 못했어요. 다시 눌러 주세요.";
+                    // 만드는 차례를 기다리는 사이 다른 문장을 눌렀으면 이것은 건너뛴다(연달아 누르면 마지막 것만)
+                    if (my == Volatile.Read(ref ticket))
+                    {
+                        try
+                        {
+                            wav = SaySound.Make(text, voice, keep, out note);
+                        }
+                        catch (UserFacingException ex)
+                        {
+                            error = ex.Message;
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Write("대신 말하기: 소리 만들기 실패 " + ex.GetType().Name);
+                            error = "소리를 만들지 못했어요. 다시 눌러 주세요.";
+                        }
+                    }
                 }
                 Dispatcher.BeginInvoke(new Action(delegate { Made(my, text, wav, note, error); }));
             });
@@ -735,7 +870,11 @@ namespace Bakkum
             }
             else ShowStatus(note, false);
             Paint();
-            if (speaking != null) tick.Start();
+            if (speaking != null)
+            {
+                tick.Start();
+                Prepare();
+            }
         }
 
         void StopSpeaking()
@@ -746,14 +885,16 @@ namespace Bakkum
             if (speaking != null) busy.Remove(speaking);
             speaking = null;
             Paint();
+            Prepare();
         }
 
         /// 목록의 문장 소리를 미리 만든다(누르면 바로 나오게). 자연스러운 목소리는 오래 걸려서 '준비 중'을 보인다.
+        /// 한국어 목소리가 없을 때만 다 멈추고 알린다. 다른 까닭으로 안 되는 문장은 건너뛰고, 그 문장을 누를 때 알린다.
         void Prepare()
         {
             if (preview || closed) return;
             string voice = SaySound.Voice();
-            var todo = phrases.Where(p => !SaySound.Ready(p, voice)).ToList();
+            var todo = phrases.Where(p => !SaySound.Ready(p, voice, true)).ToList();
             if (todo.Count == 0) return;
             int my = ++prepareTicket;
             bool slow = NaturalVoices.IsNatural(voice);
@@ -761,33 +902,36 @@ namespace Bakkum
             {
                 foreach (var p in todo)
                 {
-                    if (closed || my != prepareTicket) return;
-                    string text = p;
-                    if (slow) Dispatcher.BeginInvoke(new Action(delegate
+                    string text = p, error = null, note = null;
+                    lock (SaySound.Gate)
                     {
-                        busy.Add(text);
-                        Paint();
-                    }));
-                    string error = null;
-                    try
-                    {
-                        string note;
-                        SaySound.Make(text, voice, out note);
-                    }
-                    catch (UserFacingException ex)
-                    {
-                        error = ex.Message;
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Write("대신 말하기: 미리 만들기 실패 " + ex.GetType().Name);
+                        // 문장을 눌렀으면(차례가 바뀜) 여기서 멈춘다. 누른 문장이 먼저 이 자리를 잡는다.
+                        if (closed || my != Volatile.Read(ref prepareTicket)) return;
+                        if (slow) Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            busy.Add(text);
+                            Paint();
+                        }));
+                        try
+                        {
+                            SaySound.Make(text, voice, true, out note);
+                        }
+                        catch (UserFacingException ex)
+                        {
+                            if (ex.Message == SaySound.NoKorean) error = ex.Message;
+                            else Log.Write("대신 말하기: 미리 만들지 못한 문장 하나를 건너뜀");
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Write("대신 말하기: 미리 만들기 실패 " + ex.GetType().Name);
+                        }
                     }
                     Dispatcher.BeginInvoke(new Action(delegate
                     {
                         if (closed) return;
                         if (slow && speaking != text) busy.Remove(text);
-                        // 한국어 목소리가 없는 것처럼 모든 문장이 안 될 일은 창을 열자마자 알린다
-                        if (error != null && !waiting) ShowStatus(error, true);
+                        // 모든 문장이 안 될 일(한국어 목소리 없음)은 창을 열자마자 알린다
+                        if (!waiting && (error ?? note) != null) ShowStatus(error ?? note, error != null);
                         Paint();
                     }));
                     if (error != null) return;

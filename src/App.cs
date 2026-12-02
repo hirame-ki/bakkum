@@ -179,8 +179,14 @@ namespace Bakkum
 
             var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             Theme.Install(app);
-            app.Startup += delegate { Start(files, flags); };
+            app.Startup += delegate
+            {
+                // 대신 말하기 글 칸에 쓴 글의 소리가 지난번에 남았으면 지운다(끄는 도중에 꺼졌을 때)
+                SaySound.ClearOnce();
+                Start(files, flags);
+            };
             int code = app.Run();
+            SaySound.ClearOnce();
             try { instanceMutex.ReleaseMutex(); } catch { }
             if (restarting) StartAgain(flags);
             return code;
@@ -360,8 +366,8 @@ namespace Bakkum
             capture.DropDownItems.Add(unpinLine);
             capture.DropDownItems.Add(unpin);
             menu.Items.Add(capture);
-            // 대신 말하기: 단축키와 같이 열려 있으면 닫는다
-            var say = new System.Windows.Forms.ToolStripMenuItem(SayWindow.Label, null, delegate { SayWindow.Toggle(); });
+            // 대신 말하기: 열려 있으면 메뉴 글('대신 말하기 닫기')대로 닫는다
+            var say = new System.Windows.Forms.ToolStripMenuItem(SayWindow.Label, null, delegate { SayWindow.Toggle(true); });
             menu.Items.Add(say);
             var recent = new System.Windows.Forms.ToolStripMenuItem("최근 결과");
             menu.Items.Add(recent);

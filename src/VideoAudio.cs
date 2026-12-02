@@ -1183,20 +1183,27 @@ namespace Bakkum
         public static string Speak(string text, string voiceId, double rate)
         {
             if (string.IsNullOrWhiteSpace(text)) throw new UserFacingException("읽을 글이 없어요.");
-            bool natural = NaturalVoices.IsNatural(voiceId);
             string path = CachePath(text, voiceId, rate);
             if (File.Exists(path))
             {
                 try { File.SetLastWriteTime(path, DateTime.Now); } catch { }
                 return path;
             }
-            if (natural)
+            SpeakTo(text, voiceId, rate, path);
+            return path;
+        }
+
+        /// 글을 읽은 WAV를 path에 새로 쓴다(캐시를 보지 않는다). 대신 말하기가 자기 자리에 쓸 때도 쓴다.
+        internal static void SpeakTo(string text, string voiceId, double rate, string path)
+        {
+            if (string.IsNullOrWhiteSpace(text)) throw new UserFacingException("읽을 글이 없어요.");
+            if (NaturalVoices.IsNatural(voiceId))
             {
                 var f = NaturalVoiceEngine.Speak(text, voiceId, rate);
                 var mono = new short[f.Length];
                 for (int i = 0; i < f.Length; i++) mono[i] = (short)Math.Round(Math.Max(-1f, Math.Min(1f, f[i])) * 32767);
                 VWav.Write(path, Trim(To48Stereo(mono, 1, NaturalVoiceEngine.SampleRate)), 2, AudioTrack.Rate);
-                return path;
+                return;
             }
             byte[] wav = WinRtCall.Mta(() =>
             {
@@ -1224,7 +1231,6 @@ namespace Bakkum
             var stereo = To48Stereo(pcm, ch, sr);
             stereo = Trim(stereo);
             VWav.Write(path, stereo, 2, AudioTrack.Rate);
-            return path;
         }
 
         /// 여러 줄을 잇달아 만들 때(자막을 음성으로·발표자 노트). 자연스러운 목소리가 안 되면(메모리가 모자람·열리지 않음)
