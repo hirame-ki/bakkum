@@ -403,12 +403,13 @@ namespace Bakkum
                 w.BoxForTest.Text = "구석에서 더한 문장";
                 w.AddForTest();
                 PumpUi(150);
-                bool stay = w.ActualHeight > h && w.Left == -20970 && w.Top == -20960;
+                // 화면 배율 125%·150%에서는 창 자리가 장치 픽셀로 맞춰져 1 미만 어긋난다
+                bool stay = w.ActualHeight > h && Math.Abs(w.Left + 20970) < 1 && Math.Abs(w.Top + 20960) < 1;
                 w.Top = -21000 + 900 - w.ActualHeight - 10;
                 w.BoxForTest.Text = "아래에서 더한 문장";
                 w.AddForTest();
                 PumpUi(150);
-                Check("자리: 구석으로 옮긴 창은 문장을 더해도 가운데로 돌아가지 않고, 아래로 넘치면 위로만 민다", stay && w.Left == -20970 && w.Top + w.ActualHeight <= area.Bottom - 7.5,
+                Check("자리: 구석으로 옮긴 창은 문장을 더해도 가운데로 돌아가지 않고, 아래로 넘치면 위로만 민다", stay && Math.Abs(w.Left + 20970) < 1 && w.Top + w.ActualHeight <= area.Bottom - 7.5,
                     w.Left + "," + w.Top + " · " + w.ActualHeight);
             }
             finally
