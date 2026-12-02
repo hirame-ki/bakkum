@@ -65,7 +65,7 @@ namespace Bakkum
         // 쪽은 모두 처음에 만들어 두고 보이기만 바꾼다(AI 상태 확인·시험이 쪽과 상관없이 돌게).
 
         /// 왼쪽 메뉴 차례. 다른 곳에서 설정을 열 때 이 이름으로 쪽을 고른다(예: App.OpenSettings("ai")).
-        public static readonly string[] PageIds = { "shape", "slots", "key", "capture", "ai", "other" };
+        public static readonly string[] PageIds = { "shape", "slots", "key", "capture", "say", "ai", "other" };
         static string lastPage = "shape";
 
         readonly List<RadioButton> navs = new List<RadioButton>();
@@ -104,6 +104,7 @@ namespace Bakkum
             nav.Children.Add(NavItem("slots", "메뉴 칸", Theme.Yellow, "star"));
             nav.Children.Add(NavItem("key", "메뉴를 띄우는 키", Theme.Orange, "key"));
             nav.Children.Add(NavItem("capture", "화면 캡처", Theme.Indigo, "capture"));
+            nav.Children.Add(NavItem("say", "대신 말하기", Theme.Teal, "wave"));
             nav.Children.Add(NavItem("ai", "AI 연결", Theme.Blue, "spark"));
             nav.Children.Add(NavItem("other", "그 밖에", Theme.Green, "check"));
 
@@ -111,6 +112,7 @@ namespace Bakkum
             pages.Add(Page(Theme.DialogHead("메뉴 칸", "메뉴에 나올 칸과 차례를 정해요.", Theme.Yellow, "star"), Card(SlotSection())));
             pages.Add(Page(keyHead, Card(KeySection())));
             pages.Add(Page(Theme.DialogHead("화면 캡처", "단축키와 찍은 뒤 할 일, 영역을 고를 때의 도움, 최근 캡처 목록을 정해요.", Theme.Indigo, "capture"), CaptureCards()));
+            pages.Add(Page(Theme.DialogHead("대신 말하기", "목이 아플 때 미리 넣어 둔 문장을 스피커로 말해 줘요. 소리는 이 PC 안에서만 만들어요.", Theme.Teal, "wave"), SayCards()));
             pages.Add(Page(Theme.DialogHead("AI 연결", "'AI로' 칸의 요약·번역·문제 만들기와 글자 뽑기의 'AI로'에 써요. 선생님 계정을 이어 쓰고, 보낼 때마다 먼저 물어봐요.", Theme.Blue, "spark"), Card(AiSection())));
             pages.Add(Page(Theme.DialogHead("그 밖에", "켤 때와 다 된 뒤, 새 버전 알림, 이용자 수 알리기, 이 프로그램 정보를 모았어요.", Theme.Green, "check"), OtherCards()));
 
@@ -289,7 +291,7 @@ namespace Bakkum
             return Theme.Card(stack, 24);
         }
 
-        /// 쪽 고르기(shape · slots · key · capture · ai · other). 모르는 이름이면 첫 쪽.
+        /// 쪽 고르기(shape · slots · key · capture · say · ai · other). 모르는 이름이면 첫 쪽.
         public void ShowPage(string id)
         {
             int at = Array.IndexOf(PageIds, id);
@@ -327,7 +329,7 @@ namespace Bakkum
         /// 로그인·키·즐겨찾기·쓴 횟수처럼 다른 단추나 메뉴가 바로 정하는 값은 넣지 않는다.
         sealed class Choices
         {
-            string menuShape, triggerKey, aiProvider, uiStyle, uiMood;
+            string menuShape, triggerKey, aiProvider, uiStyle, uiMood, sayVoice;
             bool anySource, startWithWindows, revealResult, claudeMetered, orNoTraining, autoOrder, checkUpdates;
             // 화면 캡처 쪽
             Dictionary<string, string> captureKeys;
@@ -371,7 +373,8 @@ namespace Bakkum
                     captureDelay = s.CaptureDelay,
                     zoomStart = s.CaptureZoomStart,
                     zoomSmooth = s.CaptureZoomSmooth,
-                    zoomSoft = s.CaptureZoomSoft
+                    zoomSoft = s.CaptureZoomSoft,
+                    sayVoice = s.SayVoice ?? ""
                 };
             }
 
@@ -387,6 +390,7 @@ namespace Bakkum
                     && captureAutoSave == o.captureAutoSave && captureHistory == o.captureHistory && captureAllScreens == o.captureAllScreens
                     && captureFixedW == o.captureFixedW && captureFixedH == o.captureFixedH && captureDelay == o.captureDelay
                     && zoomStart == o.zoomStart && zoomSmooth == o.zoomSmooth && zoomSoft == o.zoomSoft
+                    && sayVoice == o.sayVoice
                     && System.Linq.Enumerable.SequenceEqual(slotOrder, o.slotOrder)
                     && System.Linq.Enumerable.SequenceEqual(System.Linq.Enumerable.OrderBy(hiddenSlots, x => x), System.Linq.Enumerable.OrderBy(o.hiddenSlots, x => x));
             }
@@ -423,6 +427,7 @@ namespace Bakkum
                 s.CaptureZoomStart = zoomStart;
                 s.CaptureZoomSmooth = zoomSmooth;
                 s.CaptureZoomSoft = zoomSoft;
+                s.SayVoice = sayVoice;
             }
         }
 

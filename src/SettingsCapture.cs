@@ -81,70 +81,8 @@ namespace Bakkum
             stack.Children.Add(lead);
             for (int i = 0; i < CaptureKeys.Modes.Length; i++)
             {
-                string mode = CaptureKeys.Modes[i];
-                var row = new DockPanel { Margin = new Thickness(0, i == 0 ? 0 : 12, 0, 0) };
-
-                var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
-                var box = new TextBox
-                {
-                    Style = Theme.GetStyle("TextField"),
-                    Height = 42,
-                    Width = 214,
-                    IsReadOnly = true,
-                    IsReadOnlyCaretVisible = false,
-                    IsUndoEnabled = false,
-                    Cursor = Cursors.Hand,
-                    FontWeight = FontWeights.Bold,
-                    Tag = "없음 · 눌러서 정하기",
-                    ToolTip = "누르고(키보드로는 Enter) 쓸 키를 함께 누르세요 · Esc 취소 · Delete 끄기"
-                };
-                InputMethod.SetIsInputMethodEnabled(box, false);
-                System.Windows.Automation.AutomationProperties.SetName(box, CaptureUi.LabelOf(mode) + " 단축키");
-                System.Windows.Automation.AutomationProperties.SetHelpText(box, "Enter를 누른 뒤 쓸 키를 함께 누르세요. Delete를 누르면 꺼요.");
-                // 누르면 키를 기다린다. Tab으로 지나갈 때는 기다리지 않는다(Enter·Space를 눌러야 기다린다).
-                box.PreviewMouseLeftButtonDown += delegate (object sender, MouseButtonEventArgs e)
-                {
-                    if (!box.IsKeyboardFocused) box.Focus();
-                    StartRecording(mode);
-                    e.Handled = true;
-                };
-                box.LostKeyboardFocus += delegate
-                {
-                    StopRecording(mode);
-                    ReleaseHeldKey();
-                };
-                box.PreviewKeyDown += delegate (object sender, KeyEventArgs e) { RecordKey(mode, e, false); };
-                box.PreviewKeyUp += delegate (object sender, KeyEventArgs e) { RecordKey(mode, e, true); };
-                captureKeyBoxes[mode] = box;
-                right.Children.Add(box);
-                var off = new Button
-                {
-                    Style = Theme.GetStyle("Quiet"),
-                    Width = 38,
-                    Height = 42,
-                    Padding = new Thickness(0),
-                    Margin = new Thickness(4, 0, 0, 0),
-                    ToolTip = "이 단축키 끄기",
-                    Content = Theme.Glyph("close", 16, Theme.Ink3, 2)
-                };
-                System.Windows.Automation.AutomationProperties.SetName(off, CaptureUi.LabelOf(mode) + " 단축키 끄기");
-                off.Click += delegate { SetCaptureKey(mode, "", Key.None); };
-                captureKeyOffs[mode] = off;
-                right.Children.Add(off);
-                DockPanel.SetDock(right, Dock.Right);
-                row.Children.Add(right);
-
-                var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
-                words.Children.Add(Theme.Text(CaptureUi.LabelOf(mode), 14.5, FontWeights.Bold, Theme.Ink));
-                var tip = Theme.MetaLabel(CaptureKeyTips[i]);
-                tip.Margin = new Thickness(0, 1, 0, 0);
-                words.Children.Add(tip);
-                var note = Theme.Text("", 13, FontWeights.Bold, Theme.Coral.DeepBrush);
-                note.Visibility = Visibility.Collapsed;
-                note.Margin = new Thickness(0, 3, 0, 0);
-                captureKeyNotes[mode] = note;
-                words.Children.Add(note);
-                row.Children.Add(words);
+                var row = CaptureKeyRow(CaptureKeys.Modes[i], CaptureKeyTips[i]);
+                row.Margin = new Thickness(0, i == 0 ? 0 : 12, 0, 0);
                 stack.Children.Add(row);
             }
             var prt = Theme.Note("PrtSc 키는 윈도우 캡처 도구가 쓰고 있어요. PrtSc로 바꿈 캡처를 쓰려면 윈도우 설정 → 접근성 → 키보드에서 'Print Screen 키로 화면 캡처 열기'를 끈 뒤 여기서 고르세요.", Theme.Indigo);
@@ -154,9 +92,77 @@ namespace Bakkum
             return stack;
         }
 
+        /// 단축키 한 줄: [이름 + 설명 + 알림] … [키 칸] [끄기]. 대신 말하기 쪽도 같은 줄을 쓴다.
+        DockPanel CaptureKeyRow(string mode, string tip)
+        {
+            var row = new DockPanel();
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+            var box = new TextBox
+            {
+                Style = Theme.GetStyle("TextField"),
+                Height = 42,
+                Width = 214,
+                IsReadOnly = true,
+                IsReadOnlyCaretVisible = false,
+                IsUndoEnabled = false,
+                Cursor = Cursors.Hand,
+                FontWeight = FontWeights.Bold,
+                Tag = "없음 · 눌러서 정하기",
+                ToolTip = "누르고(키보드로는 Enter) 쓸 키를 함께 누르세요 · Esc 취소 · Delete 끄기"
+            };
+            InputMethod.SetIsInputMethodEnabled(box, false);
+            System.Windows.Automation.AutomationProperties.SetName(box, CaptureUi.LabelOf(mode) + " 단축키");
+            System.Windows.Automation.AutomationProperties.SetHelpText(box, "Enter를 누른 뒤 쓸 키를 함께 누르세요. Delete를 누르면 꺼요.");
+            // 누르면 키를 기다린다. Tab으로 지나갈 때는 기다리지 않는다(Enter·Space를 눌러야 기다린다).
+            box.PreviewMouseLeftButtonDown += delegate (object sender, MouseButtonEventArgs e)
+            {
+                if (!box.IsKeyboardFocused) box.Focus();
+                StartRecording(mode);
+                e.Handled = true;
+            };
+            box.LostKeyboardFocus += delegate
+            {
+                StopRecording(mode);
+                ReleaseHeldKey();
+            };
+            box.PreviewKeyDown += delegate (object sender, KeyEventArgs e) { RecordKey(mode, e, false); };
+            box.PreviewKeyUp += delegate (object sender, KeyEventArgs e) { RecordKey(mode, e, true); };
+            captureKeyBoxes[mode] = box;
+            right.Children.Add(box);
+            var off = new Button
+            {
+                Style = Theme.GetStyle("Quiet"),
+                Width = 38,
+                Height = 42,
+                Padding = new Thickness(0),
+                Margin = new Thickness(4, 0, 0, 0),
+                ToolTip = "이 단축키 끄기",
+                Content = Theme.Glyph("close", 16, Theme.Ink3, 2)
+            };
+            System.Windows.Automation.AutomationProperties.SetName(off, CaptureUi.LabelOf(mode) + " 단축키 끄기");
+            off.Click += delegate { SetCaptureKey(mode, "", Key.None); };
+            captureKeyOffs[mode] = off;
+            right.Children.Add(off);
+            DockPanel.SetDock(right, Dock.Right);
+            row.Children.Add(right);
+
+            var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
+            words.Children.Add(Theme.Text(CaptureUi.LabelOf(mode), 14.5, FontWeights.Bold, Theme.Ink));
+            var tipText = Theme.MetaLabel(tip);
+            tipText.Margin = new Thickness(0, 1, 0, 0);
+            words.Children.Add(tipText);
+            var note = Theme.Text("", 13, FontWeights.Bold, Theme.Coral.DeepBrush);
+            note.Visibility = Visibility.Collapsed;
+            note.Margin = new Thickness(0, 3, 0, 0);
+            captureKeyNotes[mode] = note;
+            words.Children.Add(note);
+            row.Children.Add(words);
+            return row;
+        }
+
         void RefreshCaptureKeys()
         {
-            foreach (var mode in CaptureKeys.Modes)
+            foreach (var mode in CaptureKeys.All)
             {
                 TextBox box;
                 TextBlock note;
@@ -172,7 +178,7 @@ namespace Bakkum
                 if (recordingMode == mode) continue;
                 string bad = Demo ? null : CaptureKeys.FailedOf(mode);
                 string info;
-                if (bad != null) KeyNote(mode, "다른 프로그램이 " + CaptureKeys.Pretty(bad) + "를 쓰고 있어서 이 키로는 찍을 수 없어요. 다른 키를 골라 주세요.");
+                if (bad != null) KeyNote(mode, "다른 프로그램이 " + CaptureKeys.Pretty(bad) + "를 쓰고 있어서 이 키로는 " + (mode == "say" ? "열 수" : "찍을 수") + " 없어요. 다른 키를 골라 주세요.");
                 else if (captureKeyInfo.TryGetValue(mode, out info)) KeyNote(mode, info);
                 else KeyNote(mode, null);
             }

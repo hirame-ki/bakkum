@@ -43,6 +43,7 @@ namespace Bakkum
         public static string LabelOf(string id)
         {
             int i = Array.IndexOf(StartIds, id);
+            if (i < 0 && id == "say") return SayWindow.Label;
             return i >= 0 ? StartLabels[i] : id;
         }
 

@@ -56,7 +56,7 @@ namespace Bakkum
         public string RecordCam { get; set; }
         /// 지난번에 고른 화면 녹화 영역 비율: free · 16:9 · 9:16 · 1:1 · 4:5 · 4:3 · 3:4
         public string RecordRatio { get; set; }
-        /// 화면 캡처 단축키: 방식 이름(smart · area · window · unit · full · fixed · scroll · pin · zoom · draw · last · delay · history) → "Ctrl+Shift+X" 같은 글. 빈 글이면 끔.
+        /// 화면 캡처 단축키: 방식 이름(smart · area · window · unit · full · fixed · scroll · pin · zoom · draw · last · delay · history, 그리고 대신 말하기 say) → "Ctrl+Shift+X" 같은 글. 빈 글이면 끔.
         public System.Collections.Generic.Dictionary<string, string> CaptureKeys { get; set; }
         /// 캡처한 뒤: both(복사 + 결과 창) · copy(복사만) · editor(결과 창만)
         public string CaptureAfter { get; set; }
@@ -92,6 +92,10 @@ namespace Bakkum
         public double CaptureZoomStart { get; set; }
         public bool CaptureZoomSmooth { get; set; }
         public bool CaptureZoomSoft { get; set; }
+        /// 대신 말하기: 문장 목록. null이면 한 번도 저장한 적 없음(처음 문장 다섯 개), 빈 목록이면 다 지운 것.
+        public System.Collections.Generic.List<string> SayPhrases { get; set; }
+        /// 대신 말하기 목소리: 빈 글이면 윈도우 한국어 목소리, "st:F1" 꼴이면 받아 둔 자연스러운 목소리
+        public string SayVoice { get; set; }
         /// 화면 스타일(Look.Styles의 Id). 바꾸면 다시 켤 때 보인다.
         public string UiStyle { get; set; }
         /// 색감(Look.Moods의 Id). 빈 값이면 기본 색감
@@ -138,6 +142,8 @@ namespace Bakkum
             CaptureZoomStart = 2;
             CaptureZoomSmooth = true;
             CaptureZoomSoft = true;
+            SayPhrases = null;
+            SayVoice = "";
             UiStyle = "paper";
             UiMood = "";
             UsageOff = false;

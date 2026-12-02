@@ -1169,28 +1169,41 @@ namespace Bakkum
             }
         }
 
+        /// 그 글·목소리·빠르기로 만든 WAV가 놓일 자리(글·목소리·빠르기가 같으면 같은 파일을 다시 쓴다)
+        public static string CachePath(string text, string voiceId, double rate)
+        {
+            // 자연스러운 목소리는 만드는 방법이 바뀌면(엔진 판) 새로 만든다
+            string seed = text + "|" + voiceId + "|" + rate.ToString("F2") + (NaturalVoices.IsNatural(voiceId) ? "|v" + NaturalVoiceEngine.Version : "");
+            string key;
+            using (var sha = SHA1.Create()) key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(seed)), 0, 10).Replace("-", "").ToLowerInvariant();
+            return Path.Combine(Folder, key + ".wav");
+        }
+
         /// 글을 읽은 WAV 파일(48kHz 두 줄). 앞뒤의 빈 소리는 다듬는다. rate는 0.5~2.
         public static string Speak(string text, string voiceId, double rate)
         {
             if (string.IsNullOrWhiteSpace(text)) throw new UserFacingException("읽을 글이 없어요.");
-            bool natural = NaturalVoices.IsNatural(voiceId);
-            // 자연스러운 목소리는 만드는 방법이 바뀌면(엔진 판) 새로 만든다
-            string seed = text + "|" + voiceId + "|" + rate.ToString("F2") + (natural ? "|v" + NaturalVoiceEngine.Version : "");
-            string key;
-            using (var sha = SHA1.Create()) key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(seed)), 0, 10).Replace("-", "").ToLowerInvariant();
-            string path = Path.Combine(Folder, key + ".wav");
+            string path = CachePath(text, voiceId, rate);
             if (File.Exists(path))
             {
                 try { File.SetLastWriteTime(path, DateTime.Now); } catch { }
                 return path;
             }
-            if (natural)
+            SpeakTo(text, voiceId, rate, path);
+            return path;
+        }
+
+        /// 글을 읽은 WAV를 path에 새로 쓴다(캐시를 보지 않는다). 대신 말하기가 자기 자리에 쓸 때도 쓴다.
+        internal static void SpeakTo(string text, string voiceId, double rate, string path)
+        {
+            if (string.IsNullOrWhiteSpace(text)) throw new UserFacingException("읽을 글이 없어요.");
+            if (NaturalVoices.IsNatural(voiceId))
             {
                 var f = NaturalVoiceEngine.Speak(text, voiceId, rate);
                 var mono = new short[f.Length];
                 for (int i = 0; i < f.Length; i++) mono[i] = (short)Math.Round(Math.Max(-1f, Math.Min(1f, f[i])) * 32767);
                 VWav.Write(path, Trim(To48Stereo(mono, 1, NaturalVoiceEngine.SampleRate)), 2, AudioTrack.Rate);
-                return path;
+                return;
             }
             byte[] wav = WinRtCall.Mta(() =>
             {
@@ -1218,7 +1231,6 @@ namespace Bakkum
             var stereo = To48Stereo(pcm, ch, sr);
             stereo = Trim(stereo);
             VWav.Write(path, stereo, 2, AudioTrack.Rate);
-            return path;
         }
 
         /// 여러 줄을 잇달아 만들 때(자막을 음성으로·발표자 노트). 자연스러운 목소리가 안 되면(메모리가 모자람·열리지 않음)
