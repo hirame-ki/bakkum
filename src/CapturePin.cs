@@ -3,7 +3,8 @@
 // 화면에 고정: 찍은 그림을 화면 맨 위에 띄워 둔다. 끌어서 옮기고, 휠로 키우고 줄이고, 다른 창으로 바꿔도 그대로 떠 있다.
 // 수업 중에 앞 화면의 내용을 띄워 둔 채 다음 화면으로 넘어가거나, 두 자료를 나란히 놓고 볼 때 쓴다.
 // 창 하나가 그림 하나이고, 프로그램을 끄면 함께 닫힌다(다시 켜도 되살리지 않는다).
-// 마우스를 올리면 그림 위쪽에 표시 도구 막대(네모·번호·화살표·펜, 색, 크기, 되돌리기, 모두 지우기)가 뜬다.
+// 마우스를 올리면 그림 위쪽에 표시 도구 막대(네모·번호·화살표·펜·글자, 색, 크기, 되돌리기, 모두 지우기)가 뜬다.
+// 오른쪽 아래 모서리를 끌면 비율을 지킨 채 크기를 바꾼다(왼쪽 위는 제자리).
 // 도구를 고르면 끌기가 그리기가 되고, 도구를 끄면(다시 누르기·Esc) 지금처럼 끌어서 창을 옮긴다. 표시는 CapInk가 맡는다.
 using System;
 using System.Collections.Generic;
@@ -61,8 +62,21 @@ namespace Bakkum
             new[] { "rect", "네모", "square", "R" },
             new[] { "step", "번호", "step", "N" },
             new[] { "arrow", "화살표", "arrow", "A" },
-            new[] { "pen", "펜", "pencil", "P" }
+            new[] { "pen", "펜", "pencil", "P" },
+            new[] { "text", "글자", "letter", "T" }
         };
+        /// 쓰는 중인 글자 칸과 그 칸을 그림 배율로 얹는 판(그림 픽셀 좌표)
+        TextBox textBox;
+        readonly Canvas textLayer;
+        // ── 오른쪽 아래 모서리로 크기 바꾸기 ──
+        /// 모서리 손잡이 네모의 한 변(화면 점)
+        internal const double Grip = 18;
+        readonly FrameworkElement gripMark;
+        bool gripping;
+        double gripZoom, gripLeft, gripTop;
+        bool gripReach;
+        /// 누른 곳에서 그림 오른쪽 아래 끝까지(창 좌표). 끌 때 이만큼 더해 모서리가 튀지 않게.
+        Vector gripOffset;
         readonly CapInk ink;
         readonly CapInkLayer layer;
         /// 굵기·번호 크기 다섯 단계 중 지금 것(0~4, 결과 창의 표와 같다)
@@ -158,14 +172,16 @@ namespace Bakkum
             var pin = new CapturePin(desk.Crop(box), new DateTime(2026, 12, 1, 14, 5, 32), "가정통신문 초안 - 메모장", new Rect(0, 0, box.Width / 1.5, box.Height / 1.5), 1.5, true);
             if (state == "hover") pin.closeButton.Visibility = Visibility.Visible;
             if (state == "hint") pin.Say("끌어서 옮기기 · 휠로 크게·작게 · 오른쪽 클릭으로 메뉴");
-            if (state == "tools") return pin.ToolsPreview();
+            if (state == "tools" || state == "text") return pin.ToolsPreview(state == "text");
             return pin;
         }
 
-        /// 도구 막대가 뜬 모습: 네모 도구를 켜고 네모 · 번호 1·2 · 화살표를 얹은 뒤 네모를 고른 상태
-        Window ToolsPreview()
+        /// 도구 막대가 뜬 모습: 네모 도구를 켜고 네모 · 번호 1·2 · 화살표 · 다 쓴 글자를 얹은 뒤 네모를 고른 상태.
+        /// writing: 글자 도구로 새 글을 쓰는 중인 모습
+        Window ToolsPreview(bool writing)
         {
             closeButton.Visibility = Visibility.Visible;
+            gripMark.Visibility = Visibility.Visible;
             SetTool("rect");
             ink.Tool = "rect";
             ink.Press(new Point(24, 70), Tol);
@@ -184,10 +200,21 @@ namespace Bakkum
             ink.Press(new Point(660, 270), Tol);
             ink.DragTo(new Point(450, 200), false);
             ink.Release(new Point(450, 200));
+            var done = ink.NewText(new Point(380, 40), SizeFor(CapKind.Text));
+            ink.BeginWrite(done, true);
+            ink.EndWrite("여기부터 읽어요", true);
             ink.Tool = "rect";
             ink.Rgb = CaptureEditor.Palette[0];
             ink.Size = SizeFor(CapKind.Rect);
             ink.Selected = keep;
+            if (writing)
+            {
+                SetTool("text");
+                ink.Rgb = CaptureEditor.Palette[4];
+                BeginText(ink.NewText(new Point(60, 250), SizeFor(CapKind.Text)), true);
+                textBox.Text = "다음 시간 준비물";
+                textBox.CaretIndex = textBox.Text.Length;
+            }
             InkChanged();
             var root = (FrameworkElement)Content;
             Content = null;
@@ -239,6 +266,8 @@ namespace Bakkum
             FontFamily = Theme.Font;
             Cursor = Cursors.SizeAll;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            // 한글 입력 상태에서 도구 키(T = ㅅ)의 조합이 새 글자 칸에 딸려 들어가지 않게, 입력기는 글자 칸에서만 켠다
+            InputMethod.SetIsInputMethodEnabled(this, false);
             var hue = Theme.HueOf("record");
 
             // 그림자는 그림 뒤의 다른 조각에 건다. 그림이 든 조각에 그림자 효과를 걸면 그림까지 한 번 더 그려져서
@@ -256,9 +285,11 @@ namespace Bakkum
             ink = new CapInk(img.PixelWidth, img.PixelHeight);
             ink.Size = SizeFor(CapKind.Rect);
             layer = new CapInkLayer { Ink = ink, IsHitTestVisible = false };
+            textLayer = new Canvas { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, RenderTransform = new ScaleTransform(1 / dpi, 1 / dpi) };
             var stage = new Grid();
             stage.Children.Add(picture);
             stage.Children.Add(layer);
+            stage.Children.Add(textLayer);
             var frame = new Border
             {
                 Margin = new Thickness(Pad - Edge),
@@ -298,9 +329,26 @@ namespace Bakkum
                 Visibility = Visibility.Collapsed,
                 Child = tagText
             };
+            // 모서리 손잡이 무늬: 빗금 세 줄(어떤 그림 위에서도 보이게 흰 테두리를 깔고)
+            var lines = Geometry.Parse("M 11.5,2.5 L 2.5,11.5 M 11.5,6 L 6,11.5 M 11.5,9.5 L 9.5,11.5");
+            lines.Freeze();
+            var gripUnder = new System.Windows.Shapes.Path { Data = lines, Stroke = Theme.Frozen(Color.FromArgb(0xE6, 255, 255, 255)), StrokeThickness = 3.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+            var gripOver = new System.Windows.Shapes.Path { Data = lines, Stroke = Theme.Frozen(Color.FromRgb(0x49, 0x50, 0x57)), StrokeThickness = 1.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+            gripMark = new Grid
+            {
+                Width = 14,
+                Height = 14,
+                Margin = new Thickness(0, 0, Pad + 2, Pad + 2),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                Children = { gripUnder, gripOver }
+            };
             var root = new Grid();
             root.Children.Add(shadow);
             root.Children.Add(frame);
+            root.Children.Add(gripMark);
             root.Children.Add(closeButton);
             root.Children.Add(tag);
             Content = root;
@@ -323,12 +371,14 @@ namespace Bakkum
             MouseEnter += delegate
             {
                 closeButton.Visibility = Visibility.Visible;
+                gripMark.Visibility = Visibility.Visible;
                 hovered = true;
                 ShowBar();
             };
             MouseLeave += delegate
             {
                 closeButton.Visibility = Visibility.Collapsed;
+                if (!gripping) gripMark.Visibility = Visibility.Collapsed;
                 hovered = false;
                 barTimer.Stop();
                 barTimer.Start();
@@ -336,6 +386,12 @@ namespace Bakkum
             MouseLeftButtonDown += OnPress;
             MouseMove += delegate (object s, MouseEventArgs e)
             {
+                if (gripping)
+                {
+                    if (e.LeftButton != MouseButtonState.Pressed) GripEnd(false);
+                    else GripTo(e.GetPosition(this));
+                    return;
+                }
                 Point at = ImageAt(e);
                 if (ink.Busy)
                 {
@@ -343,10 +399,16 @@ namespace Bakkum
                     else DragAt(at, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
                     return;
                 }
-                UpdateCursor(at);
+                UpdateCursor(at, e.GetPosition(this));
             };
             MouseLeftButtonUp += delegate (object s, MouseButtonEventArgs e)
             {
+                if (gripping)
+                {
+                    GripEnd(false);
+                    e.Handled = true;
+                    return;
+                }
                 if (!ink.Busy) return;
                 ReleaseAt(ImageAt(e));
                 if (IsMouseCaptured) ReleaseMouseCapture();
@@ -354,10 +416,14 @@ namespace Bakkum
             };
             LostMouseCapture += delegate
             {
+                // 모서리를 끌다 마우스를 놓치면 그 크기로 끝낸다
+                if (gripping) GripEnd(false);
                 if (!ink.Busy) return;
                 ink.Cancel();
                 InkChanged();
             };
+            // 다른 창으로 넘어가면 쓰던 글은 남기고 마친다
+            Deactivated += delegate { EndText(true); };
             LocationChanged += delegate { PlaceBar(); };
             SizeChanged += delegate { PlaceBar(); };
             MouseDown += delegate (object s, MouseButtonEventArgs e)
@@ -366,14 +432,17 @@ namespace Bakkum
             };
             MouseRightButtonUp += delegate (object s, MouseButtonEventArgs e)
             {
+                // 글자 칸 안의 오른쪽 클릭은 칸의 메뉴(붙여넣기 등)
+                if (InText(e.OriginalSource)) return;
                 ShowMenu();
                 e.Handled = true;
             };
-            MouseWheel += delegate (object s, MouseWheelEventArgs e)
+            // 글자 칸이 먹은 휠도 받는다(칸 위에서 굴려도 글을 마치고 키우기)
+            AddHandler(MouseWheelEvent, new MouseWheelEventHandler(delegate (object s, MouseWheelEventArgs e)
             {
                 HandleWheel(e.Delta, (Keyboard.Modifiers & ModifierKeys.Control) != 0, e.GetPosition(this));
                 e.Handled = true;
-            };
+            }), true);
             PreviewKeyDown += delegate (object s, KeyEventArgs e)
             {
                 // 한글 입력 상태에서도 R·N·A·P·E가 먹게(ImeProcessed 대신 실제 키)
@@ -392,6 +461,7 @@ namespace Bakkum
                 hinted = true;
                 Say("끌어서 옮기기 · 휠로 크게·작게 · 위 막대로 그리기 · 오른쪽 클릭으로 메뉴", 3.6);
             };
+            Closing += delegate { EndText(true); };
             Closed += delegate
             {
                 tagTimer.Stop();
@@ -469,22 +539,48 @@ namespace Bakkum
 
         void OnPress(object sender, MouseButtonEventArgs e)
         {
+            // 글자 칸 안을 누른 것은 칸이 받는다(글자 자리 옮기기·고르기)
+            if (InText(e.OriginalSource)) return;
+            string did = PressWindow(e.GetPosition(this), e.ClickCount);
+            if (did == "move")
+            {
+                try { DragMove(); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            if (did == "grip" || ink.Busy) CaptureMouse();
+            else if (IsMouseCaptured) ReleaseMouseCapture();
+            if (did != "reset") e.Handled = true;
+        }
+
+        /// 창 좌표 win을 눌렀다(clicks: 누른 횟수. 자동 시험도 이 길로 누른다).
+        /// 한 일: text(글 마침·고치기) · grip(모서리 끌기 시작) · ink(도구로 그리기·고르기) · reset(원래 크기로) · move(창 옮기기)
+        internal string PressWindow(Point win, int clicks)
+        {
+            if (textBox != null)
+            {
+                // 글자 칸 밖을 누르면 쓴 글을 남기고 마친다(그 누름으로 다른 일은 하지 않는다)
+                EndText(true);
+                return "text";
+            }
+            Point at = new Point((win.X - Pad) * scale / zoom, (win.Y - Pad) * scale / zoom);
+            // 고른 표시의 손잡이가 먼저, 그다음 모서리(도구가 켜져 있어도 모서리는 크기 바꾸기)
+            if (!(ink.Tool != "" && ink.HandleAt(at, Tol) >= 0) && GripStart(win)) return "grip";
+            // 글자 표시를 두 번 누르면 도구와 상관없이 그 글을 고친다
+            if (clicks >= 2 && EditTextAt(at)) return "text";
             if (ink.Tool != "")
             {
                 // 도구가 켜져 있으면 끌기 = 그리기(두 번 누르기도 그리기로 받는다)
-                PressAt(ImageAt(e));
-                if (ink.Busy) CaptureMouse();
-                e.Handled = true;
-                return;
+                PressAt(at);
+                return "ink";
             }
-            if (e.ClickCount >= 2)
+            if (clicks >= 2)
             {
                 // 두 번 누르기: 원래 크기·불투명으로
                 Reset();
-                return;
+                return "reset";
             }
-            try { DragMove(); }
-            catch (InvalidOperationException) { }
+            return "move";
         }
 
         /// 휠: 마우스 아래 자리를 그대로 두고 키우거나 줄인다. Ctrl+휠: 비쳐 보이게.
@@ -495,6 +591,8 @@ namespace Bakkum
                 SetOpacity(Opacity + (delta > 0 ? 0.1 : -0.1));
                 return;
             }
+            // 크기가 바뀌기 전에 쓰던 글을 마친다
+            EndText(true);
             SetZoom(delta > 0 ? zoom * ZoomStep : zoom / ZoomStep, at);
         }
 
@@ -510,6 +608,20 @@ namespace Bakkum
             bool ctrl = (m & ModifierKeys.Control) != 0, shift = (m & ModifierKeys.Shift) != 0;
             // 방향키 한 번 = 화면 한 픽셀(Shift는 열 픽셀)
             double step = (shift ? 10 : 1) / scale;
+            if (textBox != null)
+            {
+                // 글을 쓰는 동안 키는 모두 글자 칸으로(도구 키·Delete·방향키·Esc 닫기가 먹지 않게). 복사·저장만 쓴 글을 마치고 한다.
+                // 칸에 고른 글자가 있으면 Ctrl+C는 그 글자 복사(칸의 일). Ctrl+X·V·A도 늘 칸의 일.
+                if (!(ctrl && (k == Key.C || k == Key.S))) return false;
+                if (k == Key.C && !shift && textBox.SelectionLength > 0) return false;
+                EndText(true);
+            }
+            if (gripping)
+            {
+                // 모서리를 끄는 중: Esc는 끌기 전 크기로, 다른 키는 끄는 동안 받지 않는다(창이 옮겨져 셈이 어긋나지 않게)
+                if (k == Key.Escape) GripEnd(true);
+                return true;
+            }
             if (!ctrl)
             {
                 foreach (var t in Tools)
@@ -609,7 +721,8 @@ namespace Bakkum
             Left = keepX - Pad - fx * baseW * zoom;
             Top = keepY - Pad - fy * baseH * zoom;
             // 화면 가장자리에 걸쳐 있던 그림을 줄이면 화면 밖으로 다 나갈 수 있다
-            if (was && !Reachable()) PullIn();
+            // 모서리를 끄는 중에는 밀지 않는다(창이 옮겨지면 창 기준 마우스 자리가 바뀌어 또 줄어드는 되풀이가 생긴다). 놓을 때 한 번.
+            if (was && !Reachable() && !gripping) PullIn();
             Say(Math.Round(zoom * 100).ToString(CultureInfo.InvariantCulture) + "%");
         }
 
@@ -622,6 +735,13 @@ namespace Bakkum
             winH = Height;
             // 원래 크기에서는 픽셀 그대로, 키우거나 줄였을 때는 부드럽게
             RenderOptions.SetBitmapScalingMode(picture, zoom == 1 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
+            textLayer.RenderTransform = new ScaleTransform(K, K);
+        }
+
+        /// 그림 한 픽셀이 창 좌표 몇 점인지(글자 칸을 그림 위 글자와 같은 크기로 얹을 때)
+        double K
+        {
+            get { return zoom / scale; }
         }
 
         void SetOpacity(double o)
@@ -675,12 +795,14 @@ namespace Bakkum
         /// 복사·저장할 그림: 표시가 있으면 얹어서(결과 창과 같은 그리기), 없으면 찍은 그대로
         BitmapSource Output()
         {
+            EndText(true);
             return ink.HasMarks ? CapPaint.Render(image, ink.State, null) : image;
         }
 
         /// 결과 창으로 보낼 것: 찍은 그림 + 고칠 수 있는 표시 그대로
         internal CaptureResult ForEditor()
         {
+            EndText(true);
             return new CaptureResult
             {
                 Image = image,
@@ -723,6 +845,7 @@ namespace Bakkum
 
         void ShowMenu()
         {
+            EndText(true);
             CapMenu.Show(this, MenuItems(), true);
         }
 
@@ -731,7 +854,7 @@ namespace Bakkum
         /// 그 종류의 지금 굵기·번호 지름(그림 픽셀). 결과 창처럼 찍은 화면의 배율만큼 키운다.
         double SizeFor(CapKind k)
         {
-            var table = k == CapKind.Step ? CaptureEditor.StepSizes : CaptureEditor.LineSizes;
+            var table = k == CapKind.Step ? CaptureEditor.StepSizes : k == CapKind.Text ? CapInk.TextSizes : CaptureEditor.LineSizes;
             double mark = Math.Max(1, Math.Min(3, scale));
             return Math.Round(table[Math.Max(0, Math.Min(table.Length - 1, level))] * mark * 2) / 2;
         }
@@ -752,8 +875,22 @@ namespace Bakkum
         /// 그림 위 p(그림 픽셀)를 눌렀다(자동 시험도 이 길로 누른다)
         internal void PressAt(Point p)
         {
+            // 쓰는 중에 그림의 다른 곳을 누르면 쓴 글을 남기고 마치기만 한다
+            if (textBox != null)
+            {
+                EndText(true);
+                return;
+            }
             // 도구가 꺼져 있으면 누르기는 창 옮기기다(그림에는 아무것도 하지 않는다)
             if (ink.Tool == "") return;
+            if (ink.Tool == "text" && ink.HandleAt(p, Tol) < 0)
+            {
+                // 글자 도구: 있던 글자를 누르면 그 글을 고치고, 다른 곳이면 그 자리에 새 글
+                var m = ink.MarkAt(p, Tol);
+                if (m != null && m.Kind == CapKind.Text) BeginText(m, false);
+                else BeginText(ink.NewText(p, SizeFor(CapKind.Text)), true);
+                return;
+            }
             ink.Press(p, Tol);
             InkChanged();
         }
@@ -770,27 +907,35 @@ namespace Bakkum
             InkChanged();
         }
 
-        void UpdateCursor(Point at)
+        /// at: 그림 픽셀, win: 창 좌표
+        void UpdateCursor(Point at, Point win)
         {
-            if (ink.Tool == "")
+            int h = ink.Tool == "" ? -1 : ink.HandleAt(at, Tol);
+            if (h >= 0)
             {
-                Cursor = Cursors.SizeAll;
+                Cursor = ink.Selected.TwoPoint ? Cursors.SizeAll : (h == 0 || h == 4 ? Cursors.SizeNWSE : h == 2 || h == 6 ? Cursors.SizeNESW : h == 1 || h == 5 ? Cursors.SizeNS : Cursors.SizeWE);
                 return;
             }
-            int h = ink.HandleAt(at, Tol);
-            if (h >= 0) Cursor = ink.Selected.TwoPoint ? Cursors.SizeAll : (h == 0 || h == 4 ? Cursors.SizeNWSE : h == 2 || h == 6 ? Cursors.SizeNESW : h == 1 || h == 5 ? Cursors.SizeNS : Cursors.SizeWE);
+            if (InGrip(new Size(baseW * zoom, baseH * zoom), new Point(win.X - Pad, win.Y - Pad)))
+            {
+                Cursor = Cursors.SizeNWSE;
+                return;
+            }
+            if (ink.Tool == "") Cursor = Cursors.SizeAll;
+            else if (ink.Tool == "text") Cursor = Cursors.IBeam;
             else Cursor = ink.MarkAt(at, Tol) != null ? Cursors.SizeAll : Cursors.Cross;
         }
 
         /// 도구를 켠다. 켜 있는 도구를 다시 고르거나 ""이면 끈다(끌기가 다시 창 옮기기가 된다).
         internal void SetTool(string t)
         {
+            EndText(true);
             if (ink.Busy) ink.Cancel();
             if (t == ink.Tool) t = "";
             ink.Tool = t ?? "";
             ink.Size = SizeFor(CapInk.KindOf(ink.Tool));
             if (ink.Tool == "") ink.Selected = null;
-            Cursor = ink.Tool == "" ? Cursors.SizeAll : Cursors.Cross;
+            Cursor = ink.Tool == "" ? Cursors.SizeAll : ink.Tool == "text" ? Cursors.IBeam : Cursors.Cross;
             InkChanged();
             if (ink.Tool != "") ShowBar();
             else if (!hovered && !barHovered) HideBar();
@@ -799,7 +944,13 @@ namespace Bakkum
         void SetColor(uint rgb)
         {
             ink.Rgb = rgb;
-            ink.ChangeSelected(delegate (CapMark m) { m.Rgb = rgb; });
+            if (textBox != null)
+            {
+                // 쓰는 중인 글의 색(마칠 때 한 걸음으로 남는다)
+                ink.Writing.Rgb = rgb;
+                CapInk.StyleText(textBox, ink.Writing, K);
+            }
+            else ink.ChangeSelected(delegate (CapMark m) { m.Rgb = rgb; });
             InkChanged();
         }
 
@@ -808,19 +959,26 @@ namespace Bakkum
         {
             level = (level + 1) % CaptureEditor.LineSizes.Length;
             ink.Size = SizeFor(CapInk.KindOf(ink.Tool));
-            ink.ChangeSelected(delegate (CapMark m) { m.Size = SizeFor(m.Kind); });
+            if (textBox != null)
+            {
+                ink.Writing.Size = SizeFor(CapKind.Text);
+                CapInk.StyleText(textBox, ink.Writing, K);
+            }
+            else ink.ChangeSelected(delegate (CapMark m) { m.Size = SizeFor(m.Kind); });
             InkChanged();
             Say("크기 " + (level + 1) + " / " + CaptureEditor.LineSizes.Length);
         }
 
         void UndoMarks()
         {
+            EndText(true);
             if (ink.Undo()) Say("되돌렸어요");
             InkChanged();
         }
 
         void RedoMarks()
         {
+            EndText(true);
             if (ink.Redo()) Say("다시 했어요");
             InkChanged();
         }
@@ -830,6 +988,7 @@ namespace Bakkum
         /// Esc·Delete·휠 단추로 닫기: 그린 표시가 있으면 한 번은 알리기만 하고, 3초 안에 한 번 더 누르면 닫는다
         internal void AskClose()
         {
+            EndText(true);
             if (ink.HasMarks && (DateTime.Now - closeAskedAt).TotalSeconds > 3)
             {
                 closeAskedAt = DateTime.Now;
@@ -841,6 +1000,7 @@ namespace Bakkum
 
         void ClearMarks()
         {
+            EndText(true);
             if (ink.Clear()) Say("표시를 모두 지웠어요 · Ctrl+Z로 되돌려요", 1.8);
             InkChanged();
         }
@@ -849,6 +1009,114 @@ namespace Bakkum
         {
             layer.InvalidateVisual();
             RefreshBar();
+        }
+
+        // ── 글자 ──
+
+        /// 그림 위에 글자 칸을 얹어 쓰기 시작한다(isNew: 새 글, 아니면 있던 글자 표시 고치기)
+        void BeginText(CapMark m, bool isNew)
+        {
+            EndText(true);
+            ink.BeginWrite(m, isNew);
+            var tb = CapInk.TextBoxFor(m, K, TextDone);
+            Canvas.SetLeft(tb, m.X1);
+            Canvas.SetTop(tb, m.Y1);
+            textBox = tb;
+            textLayer.Children.Add(tb);
+            // 키가 글자 칸으로 오게(막대에서 글자 도구를 고른 뒤 바로 눌렀을 때도)
+            if (!preview && !CapInk.NoFocusForTest && !IsActive) Activate();
+            InkChanged();
+        }
+
+        /// p(그림 픽셀)에 글자 표시가 있으면 그 글을 고친다(두 번 누르기. 자동 시험도 이 길로 누른다)
+        internal bool EditTextAt(Point p)
+        {
+            var hit = ink.MarkAt(p, Tol);
+            if (hit == null || hit.Kind != CapKind.Text) return false;
+            BeginText(hit, false);
+            return true;
+        }
+
+        void TextDone(TextBox tb, bool keep)
+        {
+            if (tb != textBox) return;
+            EndText(keep);
+        }
+
+        /// 쓰던 글을 마친다. keep: 쓴 글을 남길지(Esc는 버림). 쓰는 중이 아니면 아무것도 하지 않는다.
+        void EndText(bool keep)
+        {
+            var tb = textBox;
+            if (tb == null) return;
+            textBox = null;
+            textLayer.Children.Remove(tb);
+            ink.EndWrite(tb.Text, keep);
+            InkChanged();
+            // 마친 뒤에도 키(도구 키·Esc)가 이 그림으로 오게
+            if (!preview && IsActive) Focus();
+        }
+
+        bool InText(object source)
+        {
+            var d = source as DependencyObject;
+            return textBox != null && d != null && (d == textBox || textBox.IsAncestorOf(d));
+        }
+
+        // ── 모서리로 크기 바꾸기 ──
+
+        /// at(그림 왼쪽 위 기준 창 좌표)이 그림 오른쪽 아래 모서리 손잡이 안인지. 그림이 아주 작으면 손잡이도 줄인다.
+        internal static bool InGrip(Size pic, Point at)
+        {
+            double g = Math.Min(Grip, Math.Min(pic.Width, pic.Height) / 2);
+            return at.X >= pic.Width - g && at.X <= pic.Width && at.Y >= pic.Height - g && at.Y <= pic.Height;
+        }
+
+        /// 오른쪽 아래 끝을 corner(그림 왼쪽 위 기준 창 좌표)에 두려면 몇 배인지: 비율을 지키므로 가로·세로 중 더 크게 나오는 쪽
+        internal static double ZoomForCorner(double baseW, double baseH, Point corner)
+        {
+            return Math.Max(corner.X / Math.Max(1, baseW), corner.Y / Math.Max(1, baseH));
+        }
+
+        /// win(창 좌표)이 모서리 손잡이면 끌기를 시작한다
+        internal bool GripStart(Point win)
+        {
+            double w = baseW * zoom, h = baseH * zoom;
+            if (!InGrip(new Size(w, h), new Point(win.X - Pad, win.Y - Pad))) return false;
+            EndText(true);
+            if (ink.Busy) ink.Cancel();
+            gripping = true;
+            gripZoom = zoom;
+            gripLeft = Left;
+            gripTop = Top;
+            gripReach = Reachable();
+            gripOffset = new Vector(Pad + w - win.X, Pad + h - win.Y);
+            gripMark.Visibility = Visibility.Visible;
+            return true;
+        }
+
+        /// 끄는 중: 그림 왼쪽 위는 그대로, 오른쪽 아래 끝이 마우스를 따라오게(배율 한계는 휠과 같다)
+        internal void GripTo(Point win)
+        {
+            if (!gripping) return;
+            Point corner = new Point(win.X + gripOffset.X - Pad, win.Y + gripOffset.Y - Pad);
+            SetZoom(ZoomForCorner(baseW, baseH, corner), new Point(Pad, Pad));
+        }
+
+        /// 끌기를 끝낸다. back: 끌기 전 크기·자리로(Esc)
+        internal void GripEnd(bool back)
+        {
+            if (!gripping) return;
+            gripping = false;
+            if (back)
+            {
+                ApplyZoom(gripZoom);
+                Left = gripLeft;
+                Top = gripTop;
+                Say(Math.Round(zoom * 100).ToString(CultureInfo.InvariantCulture) + "%");
+            }
+            else if (gripReach && !Reachable()) PullIn();
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            if (!hovered) gripMark.Visibility = Visibility.Collapsed;
         }
 
         // ── 도구 막대 ──
@@ -1005,6 +1273,8 @@ namespace Bakkum
                     Owner = this
                 };
                 // Alt+Tab 목록에 나오지 않고, 눌러도 다른 창의 포커스를 빼앗지 않고, 새 캡처·녹화에 찍히지 않게(화면 녹화 막대와 같은 방식)
+                // 막대는 키를 받지 않는 창이지만, 입력기도 꺼 둔다(고정 창과 같게)
+                InputMethod.SetIsInputMethodEnabled(bar, false);
                 bar.SourceInitialized += delegate { ScreenArea.Float(bar, false); };
                 bar.MouseEnter += delegate
                 {
@@ -1173,6 +1443,17 @@ namespace Bakkum
         internal bool UndoEnabledForTest
         {
             get { return undoButton.IsEnabled; }
+        }
+
+        /// 쓰는 중인 글자 칸(없으면 null)
+        internal TextBox TextBoxForTest
+        {
+            get { return textBox; }
+        }
+
+        internal bool GripShownForTest
+        {
+            get { return gripMark.Visibility == Visibility.Visible; }
         }
 
         internal string ToolOnForTest

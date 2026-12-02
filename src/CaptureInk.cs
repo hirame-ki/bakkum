@@ -6,7 +6,10 @@
 using System;
 using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Bakkum
 {
@@ -79,6 +82,7 @@ namespace Bakkum
                 case "blur": return CapKind.Pen;
                 case "marker": return CapKind.Marker;
                 case "step": return CapKind.Step;
+                case "text": return CapKind.Text;
                 default: return CapKind.Rect;
             }
         }
@@ -154,7 +158,8 @@ namespace Bakkum
                     return;
                 }
             }
-            if (Tool == "") return;
+            // 글자는 끌어서 그리지 않는다(NewText → BeginWrite로 쓴다)
+            if (Tool == "" || Tool == "text") return;
             if (Tool == "step")
             {
                 // 번호는 누르는 곳에 바로 찍고, 끌면 그대로 옮긴다
@@ -407,6 +412,168 @@ namespace Bakkum
             return true;
         }
 
+        // ── 글자 ──
+
+        /// 글자 크기 다섯 단계(100% 화면 기준). 결과 창의 TextSizes와 같다.
+        internal static readonly double[] TextSizes = { 12, 16, 20, 28, 40 };
+
+        /// 쓰는 중인 글자 표시(새 글이면 아직 State에 없다). 그리는 동안은 글자 칸이 대신 보여 준다.
+        public CapMark Writing;
+        bool writingNew;
+        CapMark writingOrig;
+        CapState writingBefore;
+
+        public bool IsWriting
+        {
+            get { return Writing != null; }
+        }
+
+        /// 새 글자 표시: 누른 곳 p(그림 픽셀)가 첫 줄 가운데 왼쪽이 되게(결과 창과 같다). 색은 지금 색.
+        public CapMark NewText(Point p, double size)
+        {
+            p = ClampIn(p);
+            var m = new CapMark { Kind = CapKind.Text, X1 = p.X, Y1 = p.Y, X2 = p.X, Y2 = p.Y, Rgb = Rgb, Size = size, Style = "plain", Bold = true };
+            double px, py;
+            CapPaint.Pads(m, out px, out py);
+            var box = CapPaint.TextBox(m);
+            // 칸이 그림 밖으로 나가지 않게: 위·왼쪽은 0부터, 오른쪽·아래 끝에서는 한 글자 너비·한 줄 높이만큼은 안쪽에
+            double x = Math.Min(p.X - px, ImgW - size - px * 2), y = Math.Min(p.Y - box.Height / 2, ImgH - box.Height);
+            m.X1 = m.X2 = Math.Max(0, x);
+            m.Y1 = m.Y2 = Math.Max(0, y);
+            return m;
+        }
+
+        /// 글 쓰기를 시작한다(isNew: NewText로 만든 새 글, 아니면 있던 글자 표시를 고친다)
+        public void BeginWrite(CapMark m, bool isNew)
+        {
+            if (drag != Drag.None) Cancel();
+            Writing = m;
+            writingNew = isNew;
+            writingOrig = m.Copy();
+            writingBefore = isNew ? null : State.Copy();
+            Selected = isNew ? null : m;
+        }
+
+        /// 다 쓴 글을 받는다. keep=false(Esc)면 쓰던 것만 버린다(있던 글은 그대로).
+        /// 새 글: 빈 글이면 버림. 있던 글: 빈 글이면 지우고, 바뀌었으면 바꾼다. 늘거나 바뀌면 되돌리기 한 걸음이고 true.
+        public bool EndWrite(string text, bool keep)
+        {
+            var m = Writing;
+            if (m == null) return false;
+            Writing = null;
+            var before = writingBefore;
+            var orig = writingOrig;
+            writingBefore = null;
+            writingOrig = null;
+            string s = (text ?? "").Replace("\r\n", "\n").TrimEnd();
+            bool changed = false;
+            if (writingNew)
+            {
+                if (keep && s.Trim().Length > 0)
+                {
+                    Push(State.Copy());
+                    m.Text = s;
+                    State.Marks.Add(m);
+                    Selected = Editable ? m : null;
+                    changed = true;
+                }
+                return changed;
+            }
+            if (!State.Marks.Contains(m)) return false;
+            if (!keep)
+            {
+                // 쓰는 동안 바꾼 색·크기도 되돌린다
+                m.Rgb = orig.Rgb;
+                m.Size = orig.Size;
+                return false;
+            }
+            if (s.Trim().Length == 0)
+            {
+                State.Marks.Remove(m);
+                Selected = null;
+                Push(before);
+                return true;
+            }
+            if (s != orig.Text || m.Rgb != orig.Rgb || m.Size != orig.Size)
+            {
+                m.Text = s;
+                Push(before);
+                changed = true;
+            }
+            Selected = Editable ? m : null;
+            return changed;
+        }
+
+        /// 글자 칸에 쓰는 동안 이 부품이 남기는 글이 결과 창과 같은 모양이 되게 칸의 꼴을 맞춘다.
+        /// k: 그림 한 픽셀이 화면 몇 점인지(칸은 그림 픽셀로 놓고 그림과 같은 배율로 키워 얹는다).
+        internal static void StyleText(TextBox tb, CapMark m, double k)
+        {
+            double px, py;
+            CapPaint.Pads(m, out px, out py);
+            Color c = CapPaint.ColorOf(m.Rgb);
+            bool box = m.Style == "box";
+            bool light = CapPaint.IsLight(m.Rgb);
+            Brush ink = box ? (light ? Theme.Frozen(Theme.Hex(0x22252F)) : Brushes.White) : CapPaint.BrushOf(c);
+            k = Math.Max(0.01, k);
+            tb.FontSize = Math.Max(4, m.Size);
+            tb.FontWeight = m.Bold ? FontWeights.Bold : FontWeights.Normal;
+            tb.Foreground = ink;
+            tb.CaretBrush = ink;
+            tb.Background = box ? CapPaint.BrushOf(c) : Theme.Frozen(Color.FromArgb(0xC8, 255, 255, 255));
+            tb.BorderThickness = new Thickness(Math.Max(1, 1.5 / k));
+            tb.Padding = new Thickness(Math.Max(0, px - 2), Math.Max(0, py - 1), Math.Max(0, px - 2), Math.Max(0, py - 1));
+            tb.MinWidth = Math.Max(m.Size * 2, 24 / k);
+        }
+
+        /// 시험용: 글자 칸이 저절로 키보드 포커스를 가져가지 않게(화면 밖 창이 사용자의 창 포커스를 빼앗지 않게)
+        internal static bool NoFocusForTest;
+
+        /// 글자 표시를 쓰는 칸(결과 창의 글자 칸과 같은 모양). Enter 마침 · Shift+Enter 줄 바꿈 · Esc 버림 · 포커스를 잃으면 마침.
+        /// done(칸, 남길지): 한글 입력 중의 Enter는 마지막 글자가 들어간 뒤에 부른다. 같은 칸으로 여러 번 부를 수 있다.
+        internal static TextBox TextBoxFor(CapMark m, double k, Action<TextBox, bool> done)
+        {
+            var tb = new TextBox
+            {
+                Text = m.Text ?? "",
+                AcceptsReturn = true,
+                AcceptsTab = false,
+                TextWrapping = TextWrapping.NoWrap,
+                FontFamily = Theme.Font,
+                BorderBrush = H.DeepBrush
+            };
+            // 다 쓴 글자(FormattedText)와 같은 글자 모양으로 그린다(창은 화면 픽셀 맞춤 글자를 쓴다)
+            TextOptions.SetTextFormattingMode(tb, TextFormattingMode.Ideal);
+            StyleText(tb, m, k);
+            // 창은 입력기를 꺼 두므로(도구 키가 한글 조합으로 새지 않게) 칸에서만 켠다
+            InputMethod.SetIsInputMethodEnabled(tb, true);
+            tb.PreviewKeyDown += delegate (object s, KeyEventArgs e)
+            {
+                var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+                if (key == Key.Escape)
+                {
+                    e.Handled = true;
+                    done(tb, false);
+                    return;
+                }
+                if (key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+                {
+                    e.Handled = true;
+                    tb.Dispatcher.BeginInvoke(new Action(delegate { done(tb, true); }), DispatcherPriority.Background);
+                }
+            };
+            tb.LostKeyboardFocus += delegate { done(tb, true); };
+            bool isNew = string.IsNullOrEmpty(m.Text);
+            tb.Loaded += delegate
+            {
+                if (NoFocusForTest) return;
+                tb.Focus();
+                Keyboard.Focus(tb);
+                if (!isNew) tb.SelectAll();
+                else tb.CaretIndex = tb.Text.Length;
+            };
+            return tb;
+        }
+
         // ── 그리기 ──
 
         static readonly Hue H = Theme.Indigo;
@@ -415,9 +582,13 @@ namespace Bakkum
         /// blurred: 흐리게 칠하는 펜이 보여 줄 흐린 그림(blur · blur2). 없으면 그 펜 자국은 회색으로.
         public void Paint(DrawingContext dc, double px, Func<string, ImageSource> blurred)
         {
-            foreach (var m in State.Marks) PaintMark(dc, m, blurred);
+            // 쓰는 중인 글자는 글자 칸이 대신 보여 준다
+            foreach (var m in State.Marks)
+            {
+                if (m != Writing) PaintMark(dc, m, blurred);
+            }
             if (Drawing != null) PaintMark(dc, Drawing, blurred);
-            if (Selected == null || Drawing != null || !State.Marks.Contains(Selected)) return;
+            if (Selected == null || Drawing != null || Selected == Writing || !State.Marks.Contains(Selected)) return;
             if (!Selected.TwoPoint)
             {
                 Rect r = Selected.Bounds;
