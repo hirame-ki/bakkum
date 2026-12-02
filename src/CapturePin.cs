@@ -4,6 +4,7 @@
 // 수업 중에 앞 화면의 내용을 띄워 둔 채 다음 화면으로 넘어가거나, 두 자료를 나란히 놓고 볼 때 쓴다.
 // 창 하나가 그림 하나이고, 프로그램을 끄면 함께 닫힌다(다시 켜도 되살리지 않는다).
 // 마우스를 올리면 그림 위쪽에 표시 도구 막대(네모·번호·화살표·펜, 색, 크기, 되돌리기, 모두 지우기)가 뜬다.
+// 오른쪽 아래 모서리를 끌면 비율을 지킨 채 크기를 바꾼다(왼쪽 위는 제자리).
 // 도구를 고르면 끌기가 그리기가 되고, 도구를 끄면(다시 누르기·Esc) 지금처럼 끌어서 창을 옮긴다. 표시는 CapInk가 맡는다.
 using System;
 using System.Collections.Generic;
@@ -63,6 +64,14 @@ namespace Bakkum
             new[] { "arrow", "화살표", "arrow", "A" },
             new[] { "pen", "펜", "pencil", "P" }
         };
+        // ── 오른쪽 아래 모서리로 크기 바꾸기 ──
+        /// 모서리 손잡이 네모의 한 변(화면 점)
+        internal const double Grip = 18;
+        readonly FrameworkElement gripMark;
+        bool gripping;
+        double gripZoom, gripLeft, gripTop;
+        /// 누른 곳에서 그림 오른쪽 아래 끝까지(창 좌표). 끌 때 이만큼 더해 모서리가 튀지 않게.
+        Vector gripOffset;
         readonly CapInk ink;
         readonly CapInkLayer layer;
         /// 굵기·번호 크기 다섯 단계 중 지금 것(0~4, 결과 창의 표와 같다)
@@ -166,6 +175,7 @@ namespace Bakkum
         Window ToolsPreview()
         {
             closeButton.Visibility = Visibility.Visible;
+            gripMark.Visibility = Visibility.Visible;
             SetTool("rect");
             ink.Tool = "rect";
             ink.Press(new Point(24, 70), Tol);
@@ -298,9 +308,26 @@ namespace Bakkum
                 Visibility = Visibility.Collapsed,
                 Child = tagText
             };
+            // 모서리 손잡이 무늬: 빗금 세 줄(어떤 그림 위에서도 보이게 흰 테두리를 깔고)
+            var lines = Geometry.Parse("M 11.5,2.5 L 2.5,11.5 M 11.5,6 L 6,11.5 M 11.5,9.5 L 9.5,11.5");
+            lines.Freeze();
+            var gripUnder = new System.Windows.Shapes.Path { Data = lines, Stroke = Theme.Frozen(Color.FromArgb(0xE6, 255, 255, 255)), StrokeThickness = 3.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+            var gripOver = new System.Windows.Shapes.Path { Data = lines, Stroke = Theme.Frozen(Color.FromRgb(0x49, 0x50, 0x57)), StrokeThickness = 1.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+            gripMark = new Grid
+            {
+                Width = 14,
+                Height = 14,
+                Margin = new Thickness(0, 0, Pad + 2, Pad + 2),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                Children = { gripUnder, gripOver }
+            };
             var root = new Grid();
             root.Children.Add(shadow);
             root.Children.Add(frame);
+            root.Children.Add(gripMark);
             root.Children.Add(closeButton);
             root.Children.Add(tag);
             Content = root;
@@ -323,12 +350,14 @@ namespace Bakkum
             MouseEnter += delegate
             {
                 closeButton.Visibility = Visibility.Visible;
+                gripMark.Visibility = Visibility.Visible;
                 hovered = true;
                 ShowBar();
             };
             MouseLeave += delegate
             {
                 closeButton.Visibility = Visibility.Collapsed;
+                if (!gripping) gripMark.Visibility = Visibility.Collapsed;
                 hovered = false;
                 barTimer.Stop();
                 barTimer.Start();
@@ -336,6 +365,12 @@ namespace Bakkum
             MouseLeftButtonDown += OnPress;
             MouseMove += delegate (object s, MouseEventArgs e)
             {
+                if (gripping)
+                {
+                    if (e.LeftButton != MouseButtonState.Pressed) GripEnd(false);
+                    else GripTo(e.GetPosition(this));
+                    return;
+                }
                 Point at = ImageAt(e);
                 if (ink.Busy)
                 {
@@ -343,10 +378,16 @@ namespace Bakkum
                     else DragAt(at, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
                     return;
                 }
-                UpdateCursor(at);
+                UpdateCursor(at, e.GetPosition(this));
             };
             MouseLeftButtonUp += delegate (object s, MouseButtonEventArgs e)
             {
+                if (gripping)
+                {
+                    GripEnd(false);
+                    e.Handled = true;
+                    return;
+                }
                 if (!ink.Busy) return;
                 ReleaseAt(ImageAt(e));
                 if (IsMouseCaptured) ReleaseMouseCapture();
@@ -354,6 +395,8 @@ namespace Bakkum
             };
             LostMouseCapture += delegate
             {
+                // 모서리를 끌다 마우스를 놓치면 그 크기로 끝낸다
+                if (gripping) GripEnd(false);
                 if (!ink.Busy) return;
                 ink.Cancel();
                 InkChanged();
@@ -469,22 +512,37 @@ namespace Bakkum
 
         void OnPress(object sender, MouseButtonEventArgs e)
         {
+            string did = PressWindow(e.GetPosition(this), e.ClickCount);
+            if (did == "move")
+            {
+                try { DragMove(); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            if (did == "grip" || ink.Busy) CaptureMouse();
+            if (did != "reset") e.Handled = true;
+        }
+
+        /// 창 좌표 win을 눌렀다(clicks: 누른 횟수. 자동 시험도 이 길로 누른다).
+        /// 한 일: grip(모서리 끌기 시작) · ink(도구로 그리기·고르기) · reset(원래 크기로) · move(창 옮기기)
+        internal string PressWindow(Point win, int clicks)
+        {
+            Point at = new Point((win.X - Pad) * scale / zoom, (win.Y - Pad) * scale / zoom);
+            // 고른 표시의 손잡이가 먼저, 그다음 모서리(도구가 켜져 있어도 모서리는 크기 바꾸기)
+            if (!(ink.Tool != "" && ink.HandleAt(at, Tol) >= 0) && GripStart(win)) return "grip";
             if (ink.Tool != "")
             {
                 // 도구가 켜져 있으면 끌기 = 그리기(두 번 누르기도 그리기로 받는다)
-                PressAt(ImageAt(e));
-                if (ink.Busy) CaptureMouse();
-                e.Handled = true;
-                return;
+                PressAt(at);
+                return "ink";
             }
-            if (e.ClickCount >= 2)
+            if (clicks >= 2)
             {
                 // 두 번 누르기: 원래 크기·불투명으로
                 Reset();
-                return;
+                return "reset";
             }
-            try { DragMove(); }
-            catch (InvalidOperationException) { }
+            return "move";
         }
 
         /// 휠: 마우스 아래 자리를 그대로 두고 키우거나 줄인다. Ctrl+휠: 비쳐 보이게.
@@ -510,6 +568,12 @@ namespace Bakkum
             bool ctrl = (m & ModifierKeys.Control) != 0, shift = (m & ModifierKeys.Shift) != 0;
             // 방향키 한 번 = 화면 한 픽셀(Shift는 열 픽셀)
             double step = (shift ? 10 : 1) / scale;
+            if (gripping)
+            {
+                // 모서리를 끄는 중: Esc는 끌기 전 크기로, 다른 키는 끄는 동안 받지 않는다(창이 옮겨져 셈이 어긋나지 않게)
+                if (k == Key.Escape) GripEnd(true);
+                return true;
+            }
             if (!ctrl)
             {
                 foreach (var t in Tools)
@@ -770,15 +834,21 @@ namespace Bakkum
             InkChanged();
         }
 
-        void UpdateCursor(Point at)
+        /// at: 그림 픽셀, win: 창 좌표
+        void UpdateCursor(Point at, Point win)
         {
-            if (ink.Tool == "")
+            int h = ink.Tool == "" ? -1 : ink.HandleAt(at, Tol);
+            if (h >= 0)
             {
-                Cursor = Cursors.SizeAll;
+                Cursor = ink.Selected.TwoPoint ? Cursors.SizeAll : (h == 0 || h == 4 ? Cursors.SizeNWSE : h == 2 || h == 6 ? Cursors.SizeNESW : h == 1 || h == 5 ? Cursors.SizeNS : Cursors.SizeWE);
                 return;
             }
-            int h = ink.HandleAt(at, Tol);
-            if (h >= 0) Cursor = ink.Selected.TwoPoint ? Cursors.SizeAll : (h == 0 || h == 4 ? Cursors.SizeNWSE : h == 2 || h == 6 ? Cursors.SizeNESW : h == 1 || h == 5 ? Cursors.SizeNS : Cursors.SizeWE);
+            if (InGrip(new Size(baseW * zoom, baseH * zoom), new Point(win.X - Pad, win.Y - Pad)))
+            {
+                Cursor = Cursors.SizeNWSE;
+                return;
+            }
+            if (ink.Tool == "") Cursor = Cursors.SizeAll;
             else Cursor = ink.MarkAt(at, Tol) != null ? Cursors.SizeAll : Cursors.Cross;
         }
 
@@ -849,6 +919,60 @@ namespace Bakkum
         {
             layer.InvalidateVisual();
             RefreshBar();
+        }
+
+        // ── 모서리로 크기 바꾸기 ──
+
+        /// at(그림 왼쪽 위 기준 창 좌표)이 그림 오른쪽 아래 모서리 손잡이 안인지. 그림이 아주 작으면 손잡이도 줄인다.
+        internal static bool InGrip(Size pic, Point at)
+        {
+            double g = Math.Min(Grip, Math.Min(pic.Width, pic.Height) / 2);
+            return at.X >= pic.Width - g && at.X <= pic.Width && at.Y >= pic.Height - g && at.Y <= pic.Height;
+        }
+
+        /// 오른쪽 아래 끝을 corner(그림 왼쪽 위 기준 창 좌표)에 두려면 몇 배인지: 비율을 지키므로 가로·세로 중 더 크게 나오는 쪽
+        internal static double ZoomForCorner(double baseW, double baseH, Point corner)
+        {
+            return Math.Max(corner.X / Math.Max(1, baseW), corner.Y / Math.Max(1, baseH));
+        }
+
+        /// win(창 좌표)이 모서리 손잡이면 끌기를 시작한다
+        internal bool GripStart(Point win)
+        {
+            double w = baseW * zoom, h = baseH * zoom;
+            if (!InGrip(new Size(w, h), new Point(win.X - Pad, win.Y - Pad))) return false;
+            if (ink.Busy) ink.Cancel();
+            gripping = true;
+            gripZoom = zoom;
+            gripLeft = Left;
+            gripTop = Top;
+            gripOffset = new Vector(Pad + w - win.X, Pad + h - win.Y);
+            gripMark.Visibility = Visibility.Visible;
+            return true;
+        }
+
+        /// 끄는 중: 그림 왼쪽 위는 그대로, 오른쪽 아래 끝이 마우스를 따라오게(배율 한계는 휠과 같다)
+        internal void GripTo(Point win)
+        {
+            if (!gripping) return;
+            Point corner = new Point(win.X + gripOffset.X - Pad, win.Y + gripOffset.Y - Pad);
+            SetZoom(ZoomForCorner(baseW, baseH, corner), new Point(Pad, Pad));
+        }
+
+        /// 끌기를 끝낸다. back: 끌기 전 크기·자리로(Esc)
+        internal void GripEnd(bool back)
+        {
+            if (!gripping) return;
+            gripping = false;
+            if (back)
+            {
+                ApplyZoom(gripZoom);
+                Left = gripLeft;
+                Top = gripTop;
+                Say(Math.Round(zoom * 100).ToString(CultureInfo.InvariantCulture) + "%");
+            }
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            if (!hovered) gripMark.Visibility = Visibility.Collapsed;
         }
 
         // ── 도구 막대 ──
@@ -1173,6 +1297,11 @@ namespace Bakkum
         internal bool UndoEnabledForTest
         {
             get { return undoButton.IsEnabled; }
+        }
+
+        internal bool GripShownForTest
+        {
+            get { return gripMark.Visibility == Visibility.Visible; }
         }
 
         internal string ToolOnForTest

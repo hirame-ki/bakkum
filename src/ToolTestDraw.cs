@@ -27,6 +27,7 @@ namespace Bakkum
                 InkChecks();
                 PinBarPlaceChecks();
                 PinMarkChecks();
+                PinGripChecks();
                 ZoomMathChecks();
                 ZoomWindowChecks();
                 ZoomDrawChecks();
@@ -479,6 +480,86 @@ namespace Bakkum
                 CapturePin.CloseAll();
                 CapturePin.ScreenForTest = null;
                 CapturePin.CopyHookForTest = null;
+            }
+        }
+
+        /// 고정한 그림: 오른쪽 아래 모서리를 끌어 크기 바꾸기(셈은 창 없이, 끌기는 화면 밖 창으로)
+        static void PinGripChecks()
+        {
+            var g = new Size(400, 200);
+            bool inside = CapturePin.InGrip(g, new Point(395, 195)) && CapturePin.InGrip(g, new Point(382, 182)) && CapturePin.InGrip(g, new Point(400, 200));
+            bool outside = !CapturePin.InGrip(g, new Point(381, 195)) && !CapturePin.InGrip(g, new Point(395, 181)) && !CapturePin.InGrip(g, new Point(401, 195)) && !CapturePin.InGrip(g, new Point(10, 10));
+            // 아주 작은 그림(20×10)은 손잡이도 짧은 변의 반(5점)으로
+            bool tiny = CapturePin.InGrip(new Size(20, 10), new Point(16, 6)) && !CapturePin.InGrip(new Size(20, 10), new Point(14, 6));
+            Check("모서리 셈: 그림 오른쪽 아래 18점 네모 안만 손잡이(작은 그림은 짧은 변의 반)", inside && outside && tiny, inside + " " + outside + " " + tiny);
+            Check("모서리 셈: 끈 자리 → 배율은 비율을 지켜 가로·세로 중 더 크게 나오는 쪽",
+                Math.Abs(CapturePin.ZoomForCorner(400, 200, new Point(600, 200)) - 1.5) < 1e-9 && Math.Abs(CapturePin.ZoomForCorner(400, 200, new Point(400, 400)) - 2) < 1e-9 && Math.Abs(CapturePin.ZoomForCorner(400, 200, new Point(100, 20)) - 0.25) < 1e-9,
+                CapturePin.ZoomForCorner(400, 200, new Point(600, 200)).ToString());
+
+            CapturePin.CloseAll();
+            CapturePin.ScreenForTest = new Rect(-21000, -21000, 4000, 4000);
+            // 150% 화면에서 찍은 600×300 그림 → 창 좌표 400×200. 그림은 창 안 (16,16)에서 시작한다.
+            var p = CapturePin.ForTest(PinPattern(600, 300), new DateTime(2026, 12, 2, 11, 0, 0), "", new Rect(-20000, -20000, 400, 200), 1.5);
+            try
+            {
+                p.Show();
+                PumpUi(120);
+                double left0 = p.Left, top0 = p.Top;
+                string did = p.PressWindow(new Point(411, 211), 1);
+                bool shown = p.GripShownForTest;
+                p.GripTo(new Point(611, 211));
+                double z1 = p.ZoomForTest;
+                string tag1 = p.TagForTest;
+                Rect r1 = p.ImageRectForTest;
+                Check("고정 그림 모서리: 오른쪽 아래를 끌면 왼쪽 위는 그대로 두고 비율대로 커진다(휠처럼 배율을 알린다)",
+                    did == "grip" && shown && Math.Abs(z1 - 1.5) < 1e-9 && p.Left == left0 && p.Top == top0 && Math.Abs(r1.Width - 600) < 0.01 && Math.Abs(r1.Height - 300) < 0.01 && tag1 == "150%",
+                    did + " · " + z1 + " · " + tag1 + " · " + InkR(r1));
+                p.GripTo(new Point(9000, 9000));
+                double most = p.ZoomForTest;
+                p.HandleKey(Key.Escape, NoMods);
+                PumpUi(40);
+                Check("고정 그림 모서리: 멀리 끌어도 가장 큰 배율(6배)에서 멈추고, 끄는 중 Esc는 끌기 전 크기로(창은 닫지 않는다)",
+                    Math.Abs(most - 6) < 1e-9 && p.ZoomForTest == 1 && p.Left == left0 && p.Top == top0 && CapturePin.Count == 1 && p.TagForTest == "100%",
+                    most + " → " + p.ZoomForTest + " · " + CapturePin.Count + "개");
+
+                p.PressWindow(new Point(411, 211), 1);
+                p.GripTo(new Point(-500, -500));
+                p.GripEnd(false);
+                double least = p.ZoomForTest;
+                // 끝낸 뒤 마우스를 움직여도 그대로(더는 끄는 중이 아니다)
+                p.GripTo(new Point(611, 211));
+                Check("고정 그림 모서리: 줄이면 짧은 변 24점(200점 → 0.12배)에서 멈추고, 놓으면 그 크기로 끝난다", Math.Abs(least - 0.12) < 1e-9 && p.ZoomForTest == least, least.ToString());
+                p.HandleKey(Key.D1, NoMods);
+
+                // 도구가 켜져 있어도 모서리는 크기 바꾸기, 단 고른 표시의 손잡이가 모서리에 있으면 손잡이가 먼저
+                p.HandleKey(Key.R, NoMods);
+                var ink = p.InkForTest;
+                string onGrip = p.PressWindow(new Point(410, 210), 1);
+                p.GripEnd(false);
+                bool noRect = ink.State.Marks.Count == 0 && !ink.Busy;
+                p.PressAt(new Point(450, 200));
+                p.DragAt(new Point(597, 297), false);
+                p.ReleaseAt(new Point(597, 297));
+                // 네모의 오른쪽 아래 손잡이 = 그림 (597,297) = 창 (414,214)
+                string onHandle = p.PressWindow(new Point(414, 214), 1);
+                bool handleDrag = ink.Busy;
+                p.DragAt(new Point(560, 280), false);
+                p.ReleaseAt(new Point(560, 280));
+                var rect = ink.State.Marks.FirstOrDefault();
+                string beside = p.PressWindow(new Point(400, 200), 1);
+                p.GripEnd(false);
+                Check("고정 그림 모서리: 도구가 켜져 있어도 모서리는 크기 바꾸기, 고른 표시의 손잡이가 있으면 손잡이가 먼저",
+                    onGrip == "grip" && noRect && onHandle == "ink" && handleDrag && rect != null && Near(rect.Area, 450, 200, 110, 80) && beside == "grip" && p.ZoomForTest == 1,
+                    onGrip + " " + onHandle + " " + beside + " · " + (rect == null ? "없음" : InkR(rect.Area)));
+            }
+            catch (Exception ex)
+            {
+                Check("고정 그림 모서리 끌기", false, ex.GetType().Name + ": " + ex.Message + " @ " + ex.TargetSite);
+            }
+            finally
+            {
+                CapturePin.CloseAll();
+                CapturePin.ScreenForTest = null;
             }
         }
 
