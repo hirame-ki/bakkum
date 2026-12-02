@@ -22,15 +22,20 @@ namespace Bakkum
             Cli.Print("[화면에 그리기·표시]");
             var st = AppSettings.Current;
             string folder0 = st.CaptureFolder;
+            // 화면 밖 시험 창의 글자 칸이 사용자의 창 포커스를 가져가지 않게
+            CapInk.NoFocusForTest = true;
             try
             {
                 InkChecks();
+                InkTextChecks();
                 PinBarPlaceChecks();
                 PinMarkChecks();
                 PinGripChecks();
+                PinTextChecks();
                 ZoomMathChecks();
                 ZoomWindowChecks();
                 ZoomDrawChecks();
+                ZoomTextChecks();
                 ZoomSettingChecks();
                 HotkeyTakerChecks();
                 ZoomReviewChecks();
@@ -38,6 +43,7 @@ namespace Bakkum
             }
             finally
             {
+                CapInk.NoFocusForTest = false;
                 st.CaptureFolder = folder0;
                 st.CaptureKeys = null;
                 CaptureZoom.CopyHookForTest = null;
@@ -560,6 +566,330 @@ namespace Bakkum
             {
                 CapturePin.CloseAll();
                 CapturePin.ScreenForTest = null;
+            }
+        }
+
+        /// 표시 부품의 글자: 새 글 · 빈 글 버림 · 고치기 · 지우기 · 되돌리기/다시(창 없이)
+        static void InkTextChecks()
+        {
+            var ink = new CapInk(400, 300) { Rgb = 0x228BE6, Tool = "text" };
+            var m = ink.NewText(new Point(50, 100), 30);
+            double px, py;
+            CapPaint.Pads(m, out px, out py);
+            var box = CapPaint.TextBox(m);
+            Check("글자 부품: 새 글자 표시는 지금 색·plain·굵게, 누른 곳이 첫 줄 가운데 왼쪽", m.Kind == CapKind.Text && m.Style == "plain" && m.Bold && m.Rgb == 0x228BE6 && m.Size == 30
+                && Math.Abs(m.X1 - (50 - px)) < 1e-9 && Math.Abs(m.Y1 - (100 - box.Height / 2)) < 1e-9 && CapInk.KindOf("text") == CapKind.Text, m.X1 + "," + m.Y1);
+            var edSizes = (double[])typeof(CaptureEditor).GetField("TextSizes", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+            Check("글자 부품: 글자 크기 다섯 단계는 결과 창과 같다", edSizes.SequenceEqual(CapInk.TextSizes), string.Join(",", CapInk.TextSizes));
+            ink.Press(new Point(10, 10), 8);
+            ink.DragTo(new Point(100, 100), false);
+            ink.Release(new Point(100, 100));
+            Check("글자 부품: 글자 도구로 끌어도 표시를 그리지 않는다(글은 칸으로 쓴다)", ink.State.Marks.Count == 0 && !ink.Busy, ink.State.Marks.Count + "개");
+
+            ink.BeginWrite(m, true);
+            bool writing = ink.IsWriting && ink.Writing == m && ink.State.Marks.Count == 0;
+            bool empty = !ink.EndWrite("  \r\n ", true) && ink.State.Marks.Count == 0 && ink.UndoCount == 0 && !ink.IsWriting;
+            ink.BeginWrite(m, true);
+            bool added = ink.EndWrite("안녕\r\n둘째 줄\r\n", true) && ink.State.Marks.Count == 1 && m.Text == "안녕\n둘째 줄" && ink.UndoCount == 1 && ink.Selected == m;
+            var m2 = ink.NewText(new Point(200, 200), 30);
+            ink.BeginWrite(m2, true);
+            bool dropped = !ink.EndWrite("버릴 글", false) && ink.State.Marks.Count == 1 && ink.UndoCount == 1;
+            Check("글자 부품: 새 글은 빈 글이면 버리고, 쓴 글은 한 걸음으로 남고(끝 줄바꿈은 뺀다), Esc는 쓰던 것만 버린다", writing && empty && added && dropped, m.Text.Replace("\n", "/"));
+
+            ink.BeginWrite(m, false);
+            m.Rgb = 0xF03E3E;
+            bool same = ink.Writing == m;
+            bool edited = ink.EndWrite("고친 글", true) && m.Text == "고친 글" && m.Rgb == 0xF03E3E && ink.UndoCount == 2;
+            ink.Undo();
+            var back = ink.State.Marks[0];
+            bool undone = back.Text == "안녕\n둘째 줄" && back.Rgb == 0x228BE6;
+            ink.Redo();
+            var again = ink.State.Marks[0];
+            bool redone = again.Text == "고친 글" && again.Rgb == 0xF03E3E;
+            Check("글자 부품: 있던 글을 고치면(쓰는 중 바꾼 색도) 한 걸음, 되돌리기·다시", same && edited && undone && redone, again.Text + " " + again.Rgb.ToString("X6"));
+
+            ink.BeginWrite(again, false);
+            bool nothing = !ink.EndWrite("고친 글", true) && ink.UndoCount == 2;
+            ink.BeginWrite(again, false);
+            again.Size = 60;
+            bool escBack = !ink.EndWrite("다른 글", false) && again.Size == 30 && again.Text == "고친 글" && ink.UndoCount == 2;
+            ink.BeginWrite(again, false);
+            bool removed = ink.EndWrite("", true) && ink.State.Marks.Count == 0 && ink.UndoCount == 3;
+            ink.Undo();
+            Check("글자 부품: 그대로 마치면 걸음이 늘지 않고, Esc는 바꾼 크기까지 되돌리고, 글을 다 지우면 표시를 지운다(되돌릴 수 있다)", nothing && escBack && removed && ink.State.Marks.Count == 1, ink.UndoCount + "걸음");
+
+            // 쓰는 중인 글은 판에 그리지 않는다(칸이 대신 보인다)
+            var w = new CapInk(200, 100);
+            var t = w.NewText(new Point(20, 50), 40);
+            w.BeginWrite(t, true);
+            w.EndWrite("가나다", true);
+            Action<CapInk> paint = delegate (CapInk k)
+            {
+                var dv = new DrawingVisual();
+                using (var dc = dv.RenderOpen()) k.Paint(dc, 1, null);
+            };
+            paint(w);
+            int built = w.BuildsForTest;
+            w.BeginWrite(t, false);
+            t.Rgb = 0x40C057;
+            paint(w);
+            int whileWriting = w.BuildsForTest;
+            w.EndWrite("가나다", true);
+            paint(w);
+            Check("글자 부품: 고치는 중인 글자는 판에 그리지 않고, 마치면 다시 그린다", built == 1 && whileWriting == 1 && w.BuildsForTest == 2, built + " " + whileWriting + " " + w.BuildsForTest);
+        }
+
+        static bool KeyOn(UIElement target, Key k)
+        {
+            var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target), 0, k) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            target.RaiseEvent(e);
+            return e.Handled;
+        }
+
+        /// 그림 a와 b가 네모 r(그림 픽셀) 안에서 다른 픽셀 수
+        static int Differ(BitmapSource a, BitmapSource b, Rect r)
+        {
+            var x = Bgra.From(a);
+            var y = Bgra.From(b);
+            int n = 0;
+            for (int j = Math.Max(0, (int)r.Top); j < Math.Min(x.H, (int)r.Bottom); j++)
+            {
+                for (int i = Math.Max(0, (int)r.Left); i < Math.Min(x.W, (int)r.Right); i++)
+                {
+                    int o = (j * x.W + i) * 4;
+                    if (Math.Abs(x.P[o] - y.P[o]) + Math.Abs(x.P[o + 1] - y.P[o + 1]) + Math.Abs(x.P[o + 2] - y.P[o + 2]) > 60) n++;
+                }
+            }
+            return n;
+        }
+
+        /// 고정한 그림의 글자 도구(화면 밖 창)
+        static void PinTextChecks()
+        {
+            CapturePin.CloseAll();
+            BitmapSource copied = null;
+            CapturePin.CopyHookForTest = delegate (BitmapSource bmp)
+            {
+                copied = bmp;
+                return true;
+            };
+            CapturePin.ScreenForTest = new Rect(-21000, -21000, 4000, 4000);
+            var img = PinPattern(600, 300);
+            var p = CapturePin.ForTest(img, new DateTime(2026, 12, 2, 11, 30, 0), "", new Rect(-20000, -20000, 400, 200), 1.5);
+            try
+            {
+                p.Show();
+                PumpUi(120);
+                var ink = p.InkForTest;
+                p.HandleKey(Key.T, NoMods);
+                Check("고정 그림 글자: T를 누르면 글자 도구, 크기는 결과 창 표의 가운데 × 배율(20 × 1.5)", ink.Tool == "text" && p.ToolOnForTest == "text" && Math.Abs(ink.Size - 30) < 1e-9, ink.Tool + " " + ink.Size);
+
+                p.PressAt(new Point(100, 100));
+                PumpUi(80);
+                var tb = p.TextBoxForTest;
+                var m = ink.Writing;
+                bool opened = tb != null && m != null && m.Kind == CapKind.Text && Math.Abs(m.Size - 30) < 1e-9;
+                // 쓰는 칸 자리·크기 = 다 쓴 글자 자리·크기(창 좌표)
+                string fit = "";
+                bool fits = false;
+                if (opened)
+                {
+                    tb.Text = "준비물";
+                    PumpUi(60);
+                    Point at = tb.TranslatePoint(new Point(0, 0), p);
+                    double k = 1 / 1.5;
+                    var size = CapPaint.TextBox(new CapMark { Kind = CapKind.Text, Text = "준비물", Size = m.Size, Bold = true, Style = "plain" });
+                    double wantX = 16 + m.X1 * k, wantY = 16 + m.Y1 * k, wantH = size.Height * k, gotH = tb.ActualHeight * k;
+                    fits = Math.Abs(at.X - wantX) < 0.5 && Math.Abs(at.Y - wantY) < 0.5 && Math.Abs(gotH - wantH) <= wantH * 0.2 && tb.FontSize == m.Size;
+                    fit = "칸 " + at.X.ToString("0.0") + "," + at.Y.ToString("0.0") + " 높이 " + gotH.ToString("0.0") + " / 글자 " + wantX.ToString("0.0") + "," + wantY.ToString("0.0") + " 높이 " + wantH.ToString("0.0");
+                }
+                Check("고정 그림 글자: 그림을 누르면 그 자리에 글자 칸이 생기고, 칸의 자리·높이가 다 쓴 글자와 맞는다(150%)", opened && fits, fit);
+
+                // 쓰는 중: 도구 키·Delete·Esc가 창의 일이 되지 않는다
+                bool rKey = !KeyOn(tb, Key.R) && ink.Tool == "text";
+                bool fns = !p.HandleKey(Key.N, NoMods) && !p.HandleKey(Key.Delete, NoMods) && !p.HandleKey(Key.Left, NoMods) && ink.Tool == "text" && CapturePin.Count == 1;
+                Check("고정 그림 글자: 쓰는 중에는 도구 키(R·N)·Delete·방향키가 글자 칸으로 간다(도구가 바뀌지 않는다)", rKey && fns, ink.Tool);
+                bool enterKey = KeyOn(tb, Key.Enter);
+                PumpUi(80);
+                var made = ink.State.Marks.FirstOrDefault();
+                var outImg = p.OutputForTest();
+                int diff = made == null ? 0 : Differ(img, outImg, made.Bounds);
+                Check("고정 그림 글자: Enter로 마치면 글자 표시가 생기고 복사할 그림에 들어간다", enterKey && p.TextBoxForTest == null && made != null && made.Text == "준비물" && outImg != img && diff > 30 && ink.UndoCount == 1,
+                    (made == null ? "없음" : made.Text) + " · 바뀐 픽셀 " + diff);
+
+                p.PressAt(new Point(100, 240));
+                PumpUi(60);
+                var tb2 = p.TextBoxForTest;
+                tb2.Text = "버릴 글";
+                bool escKey = KeyOn(tb2, Key.Escape);
+                PumpUi(40);
+                Check("고정 그림 글자: Esc는 쓰던 글만 버린다(창은 닫지 않고 도구도 그대로)", escKey && p.TextBoxForTest == null && ink.State.Marks.Count == 1 && CapturePin.Count == 1 && ink.Tool == "text", CapturePin.Count + "개 · " + ink.State.Marks.Count);
+
+                // 글자 도구로 있던 글자를 누르면 고친다 · 다른 곳을 누르면 마친다
+                Point inMade = new Point(made.X1 + 10, made.Y1 + 10);
+                p.PressAt(inMade);
+                var tb3 = p.TextBoxForTest;
+                bool editing = tb3 != null && tb3.Text == "준비물" && ink.Writing == made;
+                tb3.Text = "준비물 챙기기";
+                p.PressAt(new Point(500, 250));
+                bool ended = p.TextBoxForTest == null && made.Text == "준비물 챙기기" && ink.State.Marks.Count == 1 && ink.UndoCount == 2;
+                Check("고정 그림 글자: 글자 도구로 있던 글을 누르면 고치고, 그림의 다른 곳을 누르면 쓴 글을 남기고 마치기만 한다", editing && ended, made.Text + " · " + ink.State.Marks.Count + "개");
+
+                // 도구를 끄고 두 번 누르기 → 고치기. 쓰는 중 색·크기 단추, Ctrl+C는 쓴 글을 마치고 복사
+                p.HandleKey(Key.T, NoMods);
+                Point win = new Point(16 + inMade.X / 1.5, 16 + inMade.Y / 1.5);
+                string did = p.PressWindow(win, 2);
+                bool reopened = did == "text" && p.TextBoxForTest != null && ink.Tool == "";
+                p.PickColorForTest(0x40C057);
+                p.NextSizeForTest();
+                var tb4 = p.TextBoxForTest;
+                bool styled = tb4 != null && Math.Abs(tb4.FontSize - 28 * 1.5) < 1e-9 && ink.Writing.Rgb == 0x40C057;
+                tb4.Text = "챙겨 오세요";
+                copied = null;
+                bool c = p.HandleKey(Key.C, Ctrl);
+                bool copiedText = c && p.TextBoxForTest == null && made.Text == "챙겨 오세요" && made.Rgb == 0x40C057 && Math.Abs(made.Size - 42) < 1e-9 && copied != null && Differ(img, copied, made.Bounds) > 30;
+                p.HandleKey(Key.Z, Ctrl);
+                bool undoOne = ink.State.Marks[0].Text == "준비물 챙기기" && ink.State.Marks[0].Rgb == CaptureEditor.Palette[0] && Math.Abs(ink.State.Marks[0].Size - 30) < 1e-9;
+                Check("고정 그림 글자: 두 번 누르면 도구 없이도 고치고, 쓰는 중 색·크기 단추는 그 글에, Ctrl+C는 마치고 복사, Ctrl+Z는 한 걸음",
+                    reopened && styled && copiedText && undoOne, did + " " + reopened + " " + styled + " " + copiedText + " · " + ink.State.Marks[0].Text);
+
+                // 쓰는 중 휠로 크기가 바뀌면 먼저 마친다 · 결과 창으로 보낼 때도 마친다
+                p.PressWindow(new Point(16 + 110 / 1.5, 16 + 110 / 1.5), 2);
+                bool reopen2 = p.TextBoxForTest != null;
+                p.TextBoxForTest.Text = "휠 전에";
+                p.HandleWheel(120, false, new Point(16, 16));
+                bool wheelEnd = p.TextBoxForTest == null && ink.State.Marks[0].Text == "휠 전에" && Math.Abs(p.ZoomForTest - 1.1) < 1e-9;
+                p.HandleKey(Key.D1, NoMods);
+                p.HandleKey(Key.T, NoMods);
+                p.PressAt(new Point(400, 60));
+                p.TextBoxForTest.Text = "보낼 글";
+                var r = p.ForEditor();
+                bool sent = p.TextBoxForTest == null && r.Marks != null && r.Marks.Marks.Any(x => x.Kind == CapKind.Text && x.Text == "보낼 글");
+                Check("고정 그림 글자: 쓰는 중 휠로 키우면 먼저 마치고, 결과 창으로 보낼 때도 쓴 글이 들어간다", reopen2 && wheelEnd && sent, reopen2 + " " + wheelEnd + " " + sent);
+
+                // 키운 그림(2배)에서도 칸의 글자 크기가 그림 위 글자와 같다
+                p.HandleKey(Key.T, NoMods);
+                for (int i = 0; i < 8; i++) p.HandleWheel(120, false, new Point(16, 16));
+                double z = p.ZoomForTest;
+                p.HandleKey(Key.T, NoMods);
+                p.PressAt(new Point(300, 200));
+                PumpUi(60);
+                var tb5 = p.TextBoxForTest;
+                var wm = ink.Writing;
+                Point at5 = tb5.TranslatePoint(new Point(0, 0), p);
+                Point far = tb5.TranslatePoint(new Point(0, 100), p);
+                double kz = z / 1.5;
+                bool zoomFit = Math.Abs(at5.X - (16 + wm.X1 * kz)) < 0.5 && Math.Abs(at5.Y - (16 + wm.Y1 * kz)) < 0.5 && Math.Abs((far.Y - at5.Y) - 100 * kz) < 0.01;
+                Check("고정 그림 글자: 키운 그림에서도 칸이 그림과 같은 배율로 얹힌다", zoomFit && tb5 != null, z.ToString("0.00") + " · " + at5.X.ToString("0.0") + "," + at5.Y.ToString("0.0"));
+                KeyOn(tb5, Key.Escape);
+            }
+            catch (Exception ex)
+            {
+                Check("고정 그림 글자 도구", false, ex.GetType().Name + ": " + ex.Message + " @ " + ex.TargetSite);
+            }
+            finally
+            {
+                CapturePin.CloseAll();
+                CapturePin.ScreenForTest = null;
+                CapturePin.CopyHookForTest = null;
+            }
+        }
+
+        /// 화면에 그리기의 T(창은 띄우지 않는다)
+        static void ZoomTextChecks()
+        {
+            BitmapSource copied = null;
+            CaptureZoom.CopyHookForTest = delegate (BitmapSource b)
+            {
+                copied = b;
+                return true;
+            };
+            // 150% 모니터, 2배로 크게 본 채 그리기로
+            var sc = ZoomScreen(new System.Drawing.Rectangle(0, 0, 1920, 1080), 1.5);
+            var z = CaptureZoom.ForTest(sc, new Point(640, 360), "zoom", 2, false);
+            try
+            {
+                bool zoomT = !z.HandleKey(Key.T, NoMods) && z.TextBoxForTest == null;
+                z.PressAt(new Point(100, 100), NoMods, false);
+                z.ReleaseAt(new Point(100, 100));
+                int n0 = z.InkForTest.State.Marks.Count;
+                Check("화면에 그리기 글자: 확대 중 T는 아무 일도 하지 않는다", zoomT && z.ModeForTest == "draw", null);
+
+                z.MovedTo(new Point(400, 300), false);
+                bool t = z.HandleKey(Key.T, NoMods);
+                var tb = z.TextBoxForTest;
+                var m = z.InkForTest.Writing;
+                double k = 1280.0 / 960;
+                string title = z.HintTitle(), text = z.HintText();
+                bool hint = title.StartsWith("글자 쓰기", StringComparison.Ordinal) && text.Contains("Enter 마침") && text.Contains("Shift+Enter 줄 바꿈") && text.Contains("Esc 취소") && text.Split('\n').Length <= 4;
+                // 마우스 자리 = 글자 첫 줄 가운데 왼쪽(칸을 얹는 변환으로 셈한다)
+                double px, py;
+                CapPaint.Pads(m, out px, out py);
+                Point mid = tb == null ? new Point() : ((UIElement)tb.Parent).RenderTransform.Transform(new Point(m.X1 + px, m.Y1 + CapPaint.TextBox(m).Height / 2));
+                bool placed = Math.Abs(mid.X - 400) < 0.01 && Math.Abs(mid.Y - 300) < 0.01 && System.Windows.Controls.Canvas.GetLeft(tb) == m.X1;
+                Check("화면에 그리기 글자: T를 누르면 마우스 자리에서 바로 쓰고(지금 색, 굵기 3단계 = 화면 22점), 안내가 바뀐다",
+                    t && tb != null && Math.Abs(m.Size - 22 / k) < 1e-9 && m.Rgb == 0xF03E3E && hint && placed, title + " · " + mid + " · " + m.Size.ToString("0.00"));
+
+                bool keys = !z.HandleKey(Key.G, NoMods) && !z.HandleKey(Key.E, NoMods) && !z.HandleKey(Key.N, NoMods) && !z.HandleKey(Key.X, NoMods) && !z.HandleKey(Key.Space, NoMods) && !z.HandleKey(Key.T, NoMods);
+                bool esc = !z.HandleKey(Key.Escape, NoMods);
+                Check("화면에 그리기 글자: 쓰는 중 색 키·E·N·X·Space·Esc는 글자 칸으로 간다(색이 바뀌지 않고 끝나지 않는다)",
+                    keys && esc && z.ColorForTest == 0xF03E3E && z.PenForTest == "pen" && !z.FinishedForTest && z.TextBoxForTest == tb && z.InkForTest.State.Marks.Count == n0, z.ColorForTest.ToString("X6"));
+                z.HandleKey(Key.Up, Ctrl);
+                z.Wheel(120, Ctrl);
+                bool bigger = Math.Abs(m.Size - 36 / k) < 1e-9 && tb.FontSize == m.Size && z.WidthForTest == 4;
+                z.HandleKey(Key.Down, Ctrl);
+                z.HandleKey(Key.Down, Ctrl);
+                Check("화면에 그리기 글자: Ctrl+↑↓·Ctrl+휠은 쓰는 중인 글자 크기를 바로 바꾼다", bigger && Math.Abs(m.Size - 22 / k) < 1e-9, m.Size.ToString("0.00"));
+
+                z.TextDoneForTest(false);
+                Check("화면에 그리기 글자: Esc는 쓰던 글만 버리고 그리기는 계속", z.TextBoxForTest == null && z.InkForTest.State.Marks.Count == n0 && !z.FinishedForTest && z.ModeForTest == "draw" && z.HintTitle().StartsWith("화면에 그리기", StringComparison.Ordinal), z.HintTitle());
+
+                var before = z.SnapshotForTest();
+                z.HandleKey(Key.T, NoMods);
+                z.TextBoxForTest.Text = "중요해요";
+                z.TextDoneForTest(true);
+                var made = z.InkForTest.State.Marks.Last();
+                var after = z.SnapshotForTest();
+                // 스냅숏은 모니터 픽셀, 보는 곳은 2배: 그림 픽셀 → 출력 픽셀 = (x - view.X) × 2
+                Rect v = z.ViewForTest;
+                Rect b = made.Bounds;
+                var outRect = new Rect((b.X - v.X) * 2, (b.Y - v.Y) * 2, b.Width * 2, b.Height * 2);
+                int diff = Differ(before, after, outRect);
+                Check("화면에 그리기 글자: Enter로 마친 글은 표시로 남고 복사·저장할 화면에 들어간다", made.Kind == CapKind.Text && made.Text == "중요해요" && z.InkForTest.State.Marks.Count == n0 + 1 && diff > 50, "바뀐 픽셀 " + diff);
+                z.HandleKey(Key.Z, Ctrl);
+                Check("화면에 그리기 글자: Ctrl+Z로 다 쓴 글을 되돌린다", z.InkForTest.State.Marks.Count == n0, z.InkForTest.State.Marks.Count + "개");
+
+                // 쓰는 중 다른 곳 누르기 · 오른쪽 클릭 · Ctrl+C · 그리기 키
+                z.HandleKey(Key.T, NoMods);
+                z.TextBoxForTest.Text = "하나";
+                z.PressAt(new Point(800, 500), NoMods, false);
+                bool pressEnd = z.TextBoxForTest == null && !z.InkForTest.Busy && z.InkForTest.State.Marks.Count == n0 + 1;
+                z.ReleaseAt(new Point(800, 500));
+                z.HandleKey(Key.T, NoMods);
+                z.TextBoxForTest.Text = "둘";
+                z.RightClick();
+                bool rightEnd = z.TextBoxForTest == null && z.ModeForTest == "draw" && z.InkForTest.State.Marks.Count == n0 + 2;
+                z.HandleKey(Key.T, NoMods);
+                z.TextBoxForTest.Text = "셋";
+                copied = null;
+                z.HandleKey(Key.C, Ctrl);
+                bool copyEnd = z.TextBoxForTest == null && copied != null && z.InkForTest.State.Marks.Count == n0 + 3;
+                z.HandleKey(Key.T, NoMods);
+                z.TextBoxForTest.Text = "넷";
+                z.FromHotkey("draw");
+                bool asked = z.TextBoxForTest == null && !z.FinishedForTest && z.InkForTest.State.Marks.Count == n0 + 4 && z.TagForTest.StartsWith("그린 것이 있어요", StringComparison.Ordinal);
+                Check("화면에 그리기 글자: 쓰는 중 다른 곳 누르기(그리지 않음)·오른쪽 클릭·Ctrl+C·그리기 키는 쓴 글을 먼저 남긴다", pressEnd && rightEnd && copyEnd && asked, pressEnd + " " + rightEnd + " " + copyEnd + " " + asked);
+                Check("화면에 그리기 글자: 키 안내에 'T 글자'가 있고 줄 수는 그대로(4줄)", z.HintText().Contains("T 글자") && z.HintText().Split('\n').Length == 4, z.HintText());
+            }
+            catch (Exception ex)
+            {
+                Check("화면에 그리기 글자", false, ex.GetType().Name + ": " + ex.Message + " @ " + ex.TargetSite);
+            }
+            finally
+            {
+                try { z.Close(); }
+                catch (InvalidOperationException) { }
+                CaptureZoom.CopyHookForTest = null;
             }
         }
 
@@ -1127,6 +1457,8 @@ namespace Bakkum
             DrawPicture("draw_pin_tools.png", delegate { return CapturePin.Preview("tools"); });
             DrawPicture("draw_zoom.png", delegate { return CaptureZoom.Preview("zoom"); });
             DrawPicture("draw_draw.png", delegate { return CaptureZoom.Preview("draw"); });
+            DrawPicture("draw_pin_text.png", delegate { return CapturePin.Preview("text"); });
+            DrawPicture("draw_draw_text.png", delegate { return CaptureZoom.Preview("text"); });
             // 설정의 '화면 캡처' 쪽(단축키 · 화면 확대·그리기 카드), 스크롤 없이 끝까지
             AppSettings.Current.CaptureKeys = null;
             string path = P("draw_settings.png");

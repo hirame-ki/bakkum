@@ -100,6 +100,9 @@ namespace Bakkum
         public static readonly double[] Widths = { 2, 3, 4, 6, 8, 12, 16, 24 };
         public const int StartWidth = 2;
 
+        /// 글자 크기(화면 점): 굵기 단계와 같은 여덟 단계(T로 쓰는 글자)
+        public static readonly double[] TextSizes = { 14, 18, 22, 28, 36, 48, 64, 84 };
+
         public static int Widen(int i, int d)
         {
             return Math.Max(0, Math.Min(Widths.Length - 1, i + d));
@@ -124,6 +127,9 @@ namespace Bakkum
         readonly bool preview;
         readonly Stage stage;
         CapInk ink;
+        /// 쓰는 중인 글자 칸(T)과 그 칸을 얹는 판(그림 픽셀 좌표를 보이는 배율로)
+        TextBox textBox;
+        readonly Canvas textLayer;
         readonly Border hint;
         readonly Border hintDot;
         readonly TextBlock hintTitle, hintLines;
@@ -251,6 +257,7 @@ namespace Bakkum
         /// 단축키로 끝내기: 그린 것이 있으면 한 번은 알리기만 하고, 3초 안에 한 번 더 누르면 끝낸다(그린 것이 말없이 사라지지 않게)
         void AskFinish()
         {
+            EndText(true);
             if (ink.HasMarks && (DateTime.Now - finishAskedAt).TotalSeconds > 3)
             {
                 finishAskedAt = DateTime.Now;
@@ -265,13 +272,22 @@ namespace Bakkum
             if (current != null) current.Finish();
         }
 
-        /// 그림 확인용: zoom(2배로 크게 본 모습) · draw(표시를 얹은 모습). 화면에 띄우지 않는다.
+        /// 그림 확인용: zoom(2배로 크게 본 모습) · draw(표시를 얹은 모습) · text(그 위에 글자를 쓰는 중). 화면에 띄우지 않는다.
         internal static Window Preview(string state)
         {
             var desk = CaptureUi.DemoDesk();
             var sc = desk.Screens[0];
-            var w = new CaptureZoom(sc, new Point(430, 250), state == "draw" ? "draw" : "zoom", 2, false, true, true);
-            if (state == "draw") w.DemoMarks();
+            bool draw = state == "draw" || state == "text";
+            var w = new CaptureZoom(sc, new Point(430, 250), draw ? "draw" : "zoom", 2, false, true, true);
+            if (draw) w.DemoMarks();
+            if (state == "text")
+            {
+                w.mouse = new Point(160, 330);
+                w.HandleKey(Key.B, ModifierKeys.None);
+                w.HandleKey(Key.T, ModifierKeys.None);
+                w.textBox.Text = "여기 먼저";
+                w.textBox.CaretIndex = w.textBox.Text.Length;
+            }
             return w;
         }
 
@@ -357,8 +373,10 @@ namespace Bakkum
                 Visibility = Visibility.Collapsed,
                 Child = tagText
             };
+            textLayer = new Canvas { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
             var root = new Grid();
             root.Children.Add(stage);
+            root.Children.Add(textLayer);
             root.Children.Add(hint);
             root.Children.Add(tag);
             Content = root;
@@ -401,6 +419,7 @@ namespace Bakkum
             };
             MouseLeftButtonDown += delegate (object s, MouseButtonEventArgs e)
             {
+                if (InText(e.OriginalSource)) return;
                 // Tab은 누르는 순간의 실제 키 상태로 본다(뗀 것을 놓쳐도 계속 동그라미가 되지 않게)
                 PressAt(e.GetPosition(this), Keyboard.Modifiers, Keyboard.IsKeyDown(Key.Tab));
                 if (ink.Busy || pickDragging) CaptureMouse();
@@ -562,6 +581,12 @@ namespace Bakkum
         internal void PressAt(Point p, ModifierKeys mods, bool tab)
         {
             mouse = p;
+            if (textBox != null)
+            {
+                // 글을 쓰는 중에 다른 곳을 누르면 쓴 글을 남기고 마치기만 한다(그 누름으로 그리지 않는다)
+                EndText(true);
+                return;
+            }
             if (mode == "pick")
             {
                 pickDragging = true;
@@ -602,6 +627,12 @@ namespace Bakkum
         /// 오른쪽 단추: 고르기 → 그만두기, 확대에서 넘어온 그리기 → 확대로(그린 것은 지운다), 그 밖에는 끝
         internal void RightClick()
         {
+            if (textBox != null)
+            {
+                // 쓰는 중이면 쓴 글을 남기고 마치기만
+                EndText(true);
+                return;
+            }
             if (mode == "pick")
             {
                 EndPick();
@@ -662,8 +693,68 @@ namespace Bakkum
         void Widen(int d)
         {
             width = DrawKeys.Widen(width, d);
-            Say("굵기 " + (width + 1) + " / " + DrawKeys.Widths.Length);
+            if (textBox != null)
+            {
+                // 쓰는 중인 글자 크기를 바로 바꾼다
+                ink.Writing.Size = TextSizeNow();
+                CapInk.StyleText(textBox, ink.Writing, K);
+                Say("글자 크기 " + (width + 1) + " / " + DrawKeys.TextSizes.Length);
+            }
+            else Say("굵기 " + (width + 1) + " / " + DrawKeys.Widths.Length);
             UpdateHint();
+        }
+
+        /// 지금 굵기 단계의 글자 크기(그림 픽셀): 화면에서 늘 같은 크기로 보이게 확대 배율로 나눈다
+        double TextSizeNow()
+        {
+            return DrawKeys.TextSizes[width] / K;
+        }
+
+        // ── 글자(T) ──
+
+        /// 마우스 자리에서 새 글을 쓰기 시작한다
+        void BeginText()
+        {
+            if (textBox != null || ink.Busy) return;
+            ink.Rgb = rgb;
+            var m = ink.NewText(ImgAt(mouse), TextSizeNow());
+            ink.BeginWrite(m, true);
+            double k = K;
+            textLayer.RenderTransform = new MatrixTransform(k, 0, 0, k, -view.X * k, -view.Y * k);
+            var tb = CapInk.TextBoxFor(m, k, TextDone);
+            Canvas.SetLeft(tb, m.X1);
+            Canvas.SetTop(tb, m.Y1);
+            textBox = tb;
+            textLayer.Children.Add(tb);
+            Cursor = Cursors.IBeam;
+            UpdateHint();
+        }
+
+        void TextDone(TextBox tb, bool keep)
+        {
+            if (tb != textBox) return;
+            EndText(keep);
+            // Esc는 쓰던 글만 버리고 그리기는 계속: 키가 다시 이 창으로 오게
+            if (!preview && IsActive) Focus();
+        }
+
+        /// 쓰던 글을 마친다(keep: 남길지). 쓰는 중이 아니면 아무것도 하지 않는다.
+        void EndText(bool keep)
+        {
+            var tb = textBox;
+            if (tb == null) return;
+            textBox = null;
+            textLayer.Children.Remove(tb);
+            ink.EndWrite(tb.Text, keep);
+            if (mode == "draw") Cursor = Cursors.Cross;
+            UpdateHint();
+            stage.InvalidateVisual();
+        }
+
+        bool InText(object source)
+        {
+            var d = source as DependencyObject;
+            return textBox != null && d != null && (d == textBox || textBox.IsAncestorOf(d));
         }
 
         // ── 키 ──
@@ -674,6 +765,18 @@ namespace Bakkum
             bool ctrl = (m & ModifierKeys.Control) != 0, shift = (m & ModifierKeys.Shift) != 0;
             // Alt가 섞인 조합(Ctrl+Alt+Z 같은 전역 단축키)은 이 창의 키가 아니다
             if ((m & ModifierKeys.Alt) != 0) return false;
+            if (textBox != null)
+            {
+                // 글을 쓰는 동안 키는 모두 글자 칸으로(색 키·E·N·X·Space·Esc가 기능으로 먹지 않게).
+                // Ctrl+↑↓은 글자 크기, 복사·저장은 쓴 글을 마치고 한다.
+                if (ctrl && !shift && (k == Key.Up || k == Key.Down))
+                {
+                    Widen(k == Key.Up ? 1 : -1);
+                    return true;
+                }
+                if (!(ctrl && (k == Key.C || k == Key.S))) return false;
+                EndText(true);
+            }
             if (k == Key.F1)
             {
                 hintHidden = !hintHidden;
@@ -745,6 +848,12 @@ namespace Bakkum
             if (k == Key.Space)
             {
                 CenterCursor();
+                return true;
+            }
+            if (k == Key.T && !shift)
+            {
+                // 글자: 마우스 자리에서 바로 쓴다
+                BeginText();
                 return true;
             }
             if (k == Key.N)
@@ -824,6 +933,7 @@ namespace Bakkum
         void Finish()
         {
             if (finished) return;
+            EndText(true);
             finished = true;
             StopGlide();
             if (preview) return;
@@ -859,6 +969,7 @@ namespace Bakkum
         /// region: 고른 곳(창 좌표). 없으면 화면 전체.
         void Output(string what, Rect? region)
         {
+            EndText(true);
             try
             {
                 OutputNow(what, region);
@@ -955,6 +1066,7 @@ namespace Bakkum
             if (mode == "zoom") return "화면 확대 · " + Math.Round(animTo, 2) + "배";
             int ci = Array.IndexOf(DrawKeys.Colors, rgb);
             string color = ci >= 0 ? DrawKeys.Names[ci] : "";
+            if (textBox != null) return "글자 쓰기 · " + color + " · 크기 " + (width + 1);
             string pen = penMode == "marker" ? "형광펜 · " + color : penMode == "blur" ? "흐리게 칠하기" : penMode == "blur2" ? "세게 흐리게 칠하기" : "펜 · " + color;
             return "화면에 그리기 · " + pen + " · 굵기 " + (width + 1);
         }
@@ -964,10 +1076,11 @@ namespace Bakkum
             if (mode == "pick") return "끌어서 고르면 바로 " + (pickWhat == "copy" ? "복사해요" : "저장해요") + "\nEsc·오른쪽 클릭 그만두기";
             if (mode == "zoom")
                 return "휠·↑↓ 크게·작게 · 누르면 그 자리에서 그리기\nCtrl+C 복사 · Ctrl+S 저장 · Ctrl+Shift+C·S 골라서\nEsc·오른쪽 클릭 끝내기 · F1 안내 숨기기";
+            if (textBox != null) return "Enter 마침 · Shift+Enter 줄 바꿈 · Esc 취소\nCtrl+휠·↑↓ 글자 크기 · 다른 곳을 누르면 마침";
             return "끌기 펜 · Shift 곧은 선 · Ctrl 네모 · Tab 동그라미 · Ctrl+Shift 화살표\n"
-                + "R G B O Y P W K 색 · Shift+색 형광펜 · X 흐리게(Shift+X 세게) · N 번호\n"
-                + "Ctrl+휠·↑↓ 굵기 · Ctrl+Z 되돌리기 · E 모두 지우기 · Space 가운데로\n"
-                + "Ctrl+C 복사 · Ctrl+S 저장 · 오른쪽 클릭 " + (fromZoom ? "확대로" : "끝내기") + " · Esc 끝내기 · F1 숨기기";
+                + "R G B O Y P W K 색 · Shift+색 형광펜 · X 흐리게(Shift+X 세게)\n"
+                + "N 번호 · T 글자 · Ctrl+휠·↑↓ 굵기 · Ctrl+Z 되돌리기 · E 모두 지우기\n"
+                + "Space 가운데로 · Ctrl+C 복사 · Ctrl+S 저장 · 오른쪽 클릭 " + (fromZoom ? "확대로" : "끝내기") + " · Esc 끝내기 · F1 숨기기";
         }
 
         void UpdateHint()
@@ -1069,6 +1182,10 @@ namespace Bakkum
             HandleKey(Key.X, ModifierKeys.None);
             stroke(new[] { new Point(700, 520), new Point(820, 524), new Point(940, 520) }, ModifierKeys.None, false);
             HandleKey(Key.R, ModifierKeys.None);
+            mouse = new Point(590, 330);
+            HandleKey(Key.T, ModifierKeys.None);
+            textBox.Text = "중요해요";
+            EndText(true);
         }
 
         // ── 시험용 ──
@@ -1156,6 +1273,18 @@ namespace Bakkum
         internal void OutputForTest(string what)
         {
             Output(what, null);
+        }
+
+        /// 쓰는 중인 글자 칸(없으면 null)
+        internal TextBox TextBoxForTest
+        {
+            get { return textBox; }
+        }
+
+        /// 글자 칸의 Enter(true)·Esc(false)를 누른 것처럼(창을 띄우지 않는 시험에서)
+        internal void TextDoneForTest(bool keep)
+        {
+            if (textBox != null) TextDone(textBox, keep);
         }
 
         internal BitmapSource LastOutputForTest;
