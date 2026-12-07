@@ -293,6 +293,14 @@ namespace Bakkum
             int alpha = (int)Math.Round(Math.Max(0, Math.Min(1, opacity)) * 256);
             double m11 = inv.M11, m12 = inv.M12, m21 = inv.M21, m22 = inv.M22, ox = inv.OffsetX, oy = inv.OffsetY;
             int swm = sw - 1, shm = sh - 1;
+            // 돌리지 않은 그림(거의 모든 장면)은 빠른 길로: 크기까지 같으면 줄째 옮기고, 크기만 다르면 칸 자리를 미리 셈해 둔다.
+            // 셈은 아래의 느린 길과 같아서 나오는 그림도 같다.
+            if (!SlowOnly && !oval && key == null && m12 == 0 && m21 == 0 && m11 != 0 && m22 != 0)
+            {
+                if (alpha >= 256 && PlaceCopy(src, sw, cl, ct, cr, cb, dst, dw, m11, m22, ox, oy, x0, x1, y0, y1)) return;
+                PlaceStraight(src, sw, sh, cl, ct, cr, cb, dst, dw, m11, m22, ox, oy, x0, x1, y0, y1, alpha);
+                return;
+            }
             Parallel.For(y0, y1, y =>
             {
                 double py = y + 0.5;
@@ -348,6 +356,96 @@ namespace Bakkum
             });
         }
 
+        /// 시험용: 빠른 길을 쓰지 않는다(빠른 길과 그림이 같은지 견줄 때)
+        internal static bool SlowOnly;
+
+        static bool Whole(double v)
+        {
+            return Math.Abs(v - Math.Round(v)) < 1e-6;
+        }
+
+        /// 크기가 같고 자리도 칸에 딱 맞으면 줄째 옮긴다(가장 흔한 경우: 화면 크기대로 푼 영상). 그렇지 않으면 false.
+        static bool PlaceCopy(byte[] src, int sw, double cl, double ct, double cr, double cb, byte[] dst, int dw, double m11, double m22, double ox, double oy, int x0, int x1, int y0, int y1)
+        {
+            if (Math.Abs(m11 - 1) > 1e-9 || Math.Abs(m22 - 1) > 1e-9 || !Whole(ox) || !Whole(oy) || !Whole(cl) || !Whole(ct) || !Whole(cr) || !Whole(cb)) return false;
+            // 원본 칸 = 화면 칸 + (ox, oy)
+            int dx = (int)Math.Round(ox), dy = (int)Math.Round(oy);
+            int l = (int)Math.Round(cl), t = (int)Math.Round(ct), r = (int)Math.Round(cr), b = (int)Math.Round(cb);
+            int ax = Math.Max(x0, l - dx), bx = Math.Min(x1, r - dx), ay = Math.Max(y0, t - dy), by = Math.Min(y1, b - dy);
+            if (bx <= ax || by <= ay) return true;
+            int n = (bx - ax) * 4;
+            if (ax == 0 && n == dw * 4 && n == sw * 4)
+            {
+                Buffer.BlockCopy(src, (ay + dy) * sw * 4, dst, ay * dw * 4, n * (by - ay));
+                return true;
+            }
+            int parts = Math.Max(1, Math.Min(Environment.ProcessorCount, (by - ay) / 64));
+            Parallel.For(0, parts, k =>
+            {
+                int ya = ay + (int)((long)(by - ay) * k / parts), yb = ay + (int)((long)(by - ay) * (k + 1) / parts);
+                for (int y = ya; y < yb; y++) Buffer.BlockCopy(src, ((y + dy) * sw + ax + dx) * 4, dst, (y * dw + ax) * 4, n);
+            });
+            return true;
+        }
+
+        /// 돌리지 않고 크기·자리만 바꿔 놓기. 가로 칸의 자리와 섞는 비율을 한 번만 셈해 줄마다 다시 쓴다.
+        static void PlaceStraight(byte[] src, int sw, int sh, double cl, double ct, double cr, double cb, byte[] dst, int dw, double m11, double m22, double ox, double oy, int x0, int x1, int y0, int y1, int alpha)
+        {
+            int swm = sw - 1, shm = sh - 1, n = x1 - x0;
+            var xa = new int[n];
+            var xb = new int[n];
+            var wx = new int[n];
+            int first = n, last = -1;
+            for (int i = 0; i < n; i++)
+            {
+                double sx = m11 * (x0 + i + 0.5) + ox;
+                if (sx < cl || sx >= cr) continue;
+                if (i < first) first = i;
+                last = i;
+                double fx = sx - 0.5;
+                int ix = fx < 0 ? -1 : (int)fx;
+                int a = (int)((fx - ix) * 256);
+                wx[i] = a > 256 ? 256 : a;
+                xa[i] = (ix < 0 ? 0 : ix > swm ? swm : ix) * 4;
+                xb[i] = (ix + 1 > swm ? swm : ix + 1 < 0 ? 0 : ix + 1) * 4;
+            }
+            if (last < first) return;
+            int na = 256 - alpha;
+            Parallel.For(y0, y1, y =>
+            {
+                double sy = m22 * (y + 0.5) + oy;
+                if (sy < ct || sy >= cb) return;
+                double fy = sy - 0.5;
+                int iy = fy < 0 ? -1 : (int)fy;
+                int ay = (int)((fy - iy) * 256);
+                if (ay > 256) ay = 256;
+                int nay = 256 - ay;
+                int ra = (iy < 0 ? 0 : iy > shm ? shm : iy) * sw * 4, rb = (iy + 1 > shm ? shm : iy + 1 < 0 ? 0 : iy + 1) * sw * 4;
+                int d = (y * dw + x0 + first) * 4;
+                for (int i = first; i <= last; i++, d += 4)
+                {
+                    int ax = wx[i], nax = 256 - ax;
+                    int a = ra + xa[i], b = ra + xb[i], c = rb + xa[i], e = rb + xb[i];
+                    int v0 = ((src[a] * nax + src[b] * ax) * nay + (src[c] * nax + src[e] * ax) * ay + 32768) >> 16;
+                    int v1 = ((src[a + 1] * nax + src[b + 1] * ax) * nay + (src[c + 1] * nax + src[e + 1] * ax) * ay + 32768) >> 16;
+                    int v2 = ((src[a + 2] * nax + src[b + 2] * ax) * nay + (src[c + 2] * nax + src[e + 2] * ax) * ay + 32768) >> 16;
+                    if (alpha >= 256)
+                    {
+                        dst[d] = (byte)v0;
+                        dst[d + 1] = (byte)v1;
+                        dst[d + 2] = (byte)v2;
+                    }
+                    else
+                    {
+                        dst[d] = (byte)((dst[d] * na + v0 * alpha) >> 8);
+                        dst[d + 1] = (byte)((dst[d + 1] * na + v1 * alpha) >> 8);
+                        dst[d + 2] = (byte)((dst[d + 2] * na + v2 * alpha) >> 8);
+                    }
+                    dst[d + 3] = 255;
+                }
+            });
+        }
+
         /// dst = a × (1-k) + b × k
         public static void Blend(byte[] dst, byte[] a, byte[] b, double k)
         {
@@ -377,6 +475,33 @@ namespace Bakkum
                     p[i] = (byte)((p[i] * ka + b) >> 8);
                     p[i + 1] = (byte)((p[i + 1] * ka + g) >> 8);
                     p[i + 2] = (byte)((p[i + 2] * ka + r) >> 8);
+                }
+            });
+        }
+
+        /// 같은 크기 그림의 한 칸(area)만 위에 얹는다. 그 밖은 투명하다고 알 때 쓴다.
+        public static void Over(byte[] dst, byte[] pbgra, int w, Int32Rect area)
+        {
+            int h = Math.Min(dst.Length, pbgra.Length) / 4 / Math.Max(1, w);
+            int x0 = Math.Max(0, area.X), y0 = Math.Max(0, area.Y), x1 = Math.Min(w, area.X + area.Width), y1 = Math.Min(h, area.Y + area.Height);
+            if (x1 <= x0 || y1 <= y0) return;
+            Parallel.For(y0, y1, y =>
+            {
+                for (int i = (y * w + x0) * 4, e = (y * w + x1) * 4; i < e; i += 4)
+                {
+                    int a = pbgra[i + 3];
+                    if (a == 0) continue;
+                    if (a == 255)
+                    {
+                        dst[i] = pbgra[i];
+                        dst[i + 1] = pbgra[i + 1];
+                        dst[i + 2] = pbgra[i + 2];
+                        continue;
+                    }
+                    int na = 255 - a;
+                    dst[i] = (byte)Math.Min(255, pbgra[i] + (dst[i] * na + 127) / 255);
+                    dst[i + 1] = (byte)Math.Min(255, pbgra[i + 1] + (dst[i + 1] * na + 127) / 255);
+                    dst[i + 2] = (byte)Math.Min(255, pbgra[i + 2] + (dst[i + 2] * na + 127) / 255);
                 }
             });
         }
@@ -1557,7 +1682,7 @@ namespace Bakkum
             }
             try
             {
-                var r = new VideoReader(path, longSide, longSide, AllowGpu);
+                var r = new VideoReader(path, longSide, longSide, AllowGpu) { Ahead = Export };
                 readers[key] = new Opened { Reader = r, Used = tick };
                 return r;
             }
