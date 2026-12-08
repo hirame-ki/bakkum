@@ -19,7 +19,9 @@
 #   pages are left as pictures in webdoc\pages, and web_extra is converted here too),
 #   capture (screen capture: selection math on a made-up desktop, shortcut keys, marks, the recent list and the
 #   result window; scrolling capture stitched from a made-up long page and from a small test window shown on the real
-#   screen for a few seconds; it saves pictures of its windows as capture_*.png in -Dir. The real screen is only measured, never saved).
+#   screen for a few seconds; it saves pictures of its windows as capture_*.png in -Dir. The real screen is only measured, never saved.
+#   On a PC with a monitor whose scale differs from the main one, it also covers that monitor for under a second with the
+#   selection window over a made-up pattern and saves that as capture_sharp_monitor.png, to check nothing is blurred).
 #   draw (marks on a pinned capture: the shared marking part checked without windows, the pin's tool bar on a window
 #   placed far off screen with a made-up screen for the bar; no clipboard, no global hot keys; saves draw_*.png in -Dir).
 #   say (speak-for-me: settings, the phrase list rules, the shortcut table and the sound cache, then the small window

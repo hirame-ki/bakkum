@@ -142,7 +142,7 @@ namespace Bakkum
 
         public void Show()
         {
-            foreach (var o in overlays) o.Show();
+            foreach (var o in overlays) o.Open();
             var main = OverlayAt(mouse);
             main.Activate();
             main.Focus();
@@ -159,7 +159,7 @@ namespace Bakkum
             foreach (var o in overlays)
             {
                 o.ShowActivated = false;
-                o.Show();
+                o.Open();
             }
             SyncSize();
             Redraw();
@@ -211,7 +211,11 @@ namespace Bakkum
             b.Padding = new Thickness(14, 0, 14, 0);
             b.Margin = new Thickness(6, 0, 0, 6);
             b.Focusable = false;
-            if (!string.IsNullOrEmpty(tip)) b.ToolTip = tip;
+            if (!string.IsNullOrEmpty(tip))
+            {
+                b.ToolTip = tip;
+                b.ToolTipOpening += CaptureOverlay.TipOpening;
+            }
             return b;
         }
 
@@ -1254,7 +1258,7 @@ namespace Bakkum
         readonly Border crossH, crossV;
         readonly Brush dimLight = Theme.Frozen(Color.FromArgb(96, 0x22, 0x25, 0x2F));
         readonly Brush dimStrong = Theme.Frozen(Color.FromArgb(128, 0x22, 0x25, 0x2F));
-        bool quiet;
+        bool quiet, sharp;
 
         public CaptureOverlay(CaptureSession session, CaptureScreen screen, Hue hue, bool preview)
         {
@@ -1335,6 +1339,40 @@ namespace Bakkum
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hwnd, int index, int value);
 
+        /// 창을 띄운다. 배율이 주 화면과 다른 모니터에서는 모니터별 배율 창으로 만들어, 얼린 그림이 흐려지지 않고 픽셀 그대로 보이게 한다.
+        public void Open()
+        {
+            sharp = SharpWindow.Fill(this, Layer, Screen);
+            Show();
+        }
+
+        /// 시험용: 모니터별 배율 창으로 떴는지
+        internal bool SharpForTest
+        {
+            get { return sharp; }
+        }
+
+        /// 막대 단추의 설명 풍선이 뜨기 직전(이 일은 단추에만 오고 창까지 올라오지 않으므로 단추마다 건다).
+        /// 모니터별 배율 창에서는 설명 풍선(따로 뜨는 창)의 자리 셈이 어긋나므로, 마우스 바로 아래로 자리를 직접 정해 준다.
+        /// 막대는 모니터를 옮겨 다니므로, 보통 창으로 돌아오면 정해 둔 자리를 지운다.
+        internal static void TipOpening(object s, ToolTipEventArgs e)
+        {
+            var el = s as FrameworkElement;
+            if (el == null) return;
+            var o = Window.GetWindow(el) as CaptureOverlay;
+            if (o == null || !o.sharp)
+            {
+                el.ClearValue(ToolTipService.PlacementProperty);
+                el.ClearValue(ToolTipService.HorizontalOffsetProperty);
+                el.ClearValue(ToolTipService.VerticalOffsetProperty);
+                return;
+            }
+            Point m = o.Screen.ToDip(CaptureDesk.CursorNow());
+            ToolTipService.SetPlacement(el, System.Windows.Controls.Primitives.PlacementMode.Absolute);
+            ToolTipService.SetHorizontalOffset(el, o.Screen.Dip.X + m.X);
+            ToolTipService.SetVerticalOffset(el, o.Screen.Dip.Y + m.Y + 22);
+        }
+
         public void CloseQuietly()
         {
             quiet = true;
@@ -1370,10 +1408,10 @@ namespace Bakkum
                 sizeText.Text = label;
                 sizeTag.Visibility = Visibility.Visible;
                 sizeTag.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                double tx = Math.Max(4, Math.Min(Width - sizeTag.DesiredSize.Width - 4, d.X));
+                double tx = Math.Max(4, Math.Min(Screen.Dip.Width - sizeTag.DesiredSize.Width - 4, d.X));
                 double ty = d.Y >= 34 ? d.Y - 32 : d.Y + 8;
                 Canvas.SetLeft(sizeTag, tx);
-                Canvas.SetTop(sizeTag, Math.Max(4, Math.Min(Height - 30, ty)));
+                Canvas.SetTop(sizeTag, Math.Max(4, Math.Min(Screen.Dip.Height - 30, ty)));
             }
             else sizeTag.Visibility = Visibility.Collapsed;
             if (cross != null)

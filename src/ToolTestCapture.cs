@@ -66,6 +66,7 @@ namespace Bakkum
                 CapSettingsChecks();
                 CapRealScreenChecks();
                 CapOverlayOnScreenChecks();
+                CapSharpMonitorChecks();
                 CapScrollOnScreenChecks();
                 CapPinOnScreenChecks();
                 CapScrollBrowserChecks();
@@ -1846,6 +1847,64 @@ namespace Bakkum
                 Check("진짜 화면에 고르기 창이 뜨고, 고르지 않은 곳은 어둡게 덮인다", dimShare > 0.9, "어두워진 픽셀 " + dimShare.ToString("0.000"));
                 if (bestEdges < 150) Cli.Print("       참고: 화면이 밋밋해서(무늬 " + bestEdges + ") 얼린 그림이 밀리는지는 볼 수 없었음. 같은 픽셀 " + sameShare.ToString("0.000"));
                 else Check("얼린 그림이 화면에 픽셀 그대로 겹친다(배율 " + Math.Round(screen.Scale * 100) + "%)", sameShare > 0.99, "같은 픽셀 " + sameShare.ToString("0.0000") + " · 무늬 " + bestEdges);
+                // 다른 모니터: 고른 곳이 없어 통째로 어둡게 덮인다. 덮는 색(반투명)을 셈에 넣어, 그 아래 얼린 그림이 픽셀 그대로 깔렸는지 본다.
+                // 배율이 주 화면과 다른 모니터에서 윈도우가 창을 늘이거나 줄이면 무늬가 뭉개져 이 값이 떨어진다(주 화면 125% · 옆 모니터 100%에서 고치기 전 0.87, 고친 뒤 1.00).
+                foreach (var other in desk.Screens)
+                {
+                    if (other.Device == screen.Device) continue;
+                    var over = ses.Overlays.First(x => x.Screen == other);
+                    bool need = SharpWindow.Needed(other);
+                    if (need) Check("배율이 주 화면과 다른 모니터에서는 고르기 창이 모니터별 배율 창으로 뜬다", over.SharpForTest, "주 화면 " + Math.Round(MenuWindow.DpiScale() * 100) + "% · 이 모니터 " + Math.Round(other.Scale * 100) + "%");
+                    else Check("배율이 같은 모니터의 고르기 창은 그대로다", !over.SharpForTest, "");
+                    Box q = other.Real;
+                    byte[] was = other.Pixels, now = shown.Screens.First(x => x.Device == other.Device).Pixels;
+                    int ow = Math.Min(240, q.Width / 6), oh = Math.Min(160, q.Height / 6);
+                    int ox = 0, oy = 0, oEdges = -1;
+                    for (int gy = 0; gy < 5; gy++)
+                    {
+                        for (int gx = 0; gx < 6; gx++)
+                        {
+                            int x0 = (int)(q.Width * (0.04 + gx * 0.15)), y0 = (int)(q.Height * (0.06 + gy * 0.16));
+                            int edges = 0;
+                            for (int y = y0; y < y0 + oh; y += 2)
+                            {
+                                for (int x = x0; x < x0 + ow - 1; x++)
+                                {
+                                    long i = ((long)y * q.Width + x) * 4;
+                                    if (Math.Abs(was[i] - was[i + 4]) + Math.Abs(was[i + 1] - was[i + 5]) + Math.Abs(was[i + 2] - was[i + 6]) > 40) edges++;
+                                }
+                            }
+                            if (edges > oEdges)
+                            {
+                                oEdges = edges;
+                                ox = x0;
+                                oy = y0;
+                            }
+                        }
+                    }
+                    // 덮는 색: 고른 뒤의 어두운 막(투명도 128, 파랑 0x2F · 초록 0x25 · 빨강 0x22)
+                    int[] veil = { 0x2F, 0x25, 0x22 };
+                    int fit = 0, all = 0;
+                    for (int y = oy; y < oy + oh; y++)
+                    {
+                        for (int x = ox; x < ox + ow; x++)
+                        {
+                            long i = ((long)y * q.Width + x) * 4;
+                            all++;
+                            bool ok = true;
+                            for (int c = 0; c < 3; c++)
+                            {
+                                int want1 = (was[i + c] * 127 + veil[c] * 128 + 127) / 255;
+                                if (Math.Abs(now[i + c] - want1) > 3) ok = false;
+                            }
+                            if (ok) fit++;
+                        }
+                    }
+                    double share = all == 0 ? 0 : (double)fit / all;
+                    string title = "다른 모니터에서도 얼린 그림이 픽셀 그대로 깔린다(" + q.Width + "×" + q.Height + ", 배율 " + Math.Round(other.Scale * 100) + "%)";
+                    if (oEdges < 150) Cli.Print("       참고: " + other.Device + " 화면이 밋밋해서(무늬 " + oEdges + ") 얼린 그림이 흐려지는지는 볼 수 없었음. 맞는 픽셀 " + share.ToString("0.000"));
+                    else Check(title, share > 0.99, "맞는 픽셀 " + share.ToString("0.0000") + " · 무늬 " + oEdges);
+                }
             }
             catch (Exception ex)
             {
@@ -1856,6 +1915,109 @@ namespace Bakkum
                 if (ses != null) ses.Cancel();
                 PumpUi(150);
             }
+        }
+
+        /// 배율이 주 화면과 다른 모니터가 있으면, 지어낸 화면(1픽셀 무늬)을 그 모니터에 얼린 그림으로 깔고 고르기 막대까지 띄워
+        /// 0.7초쯤 보여 준 뒤 그 모니터만 찍는다. 고른 곳 안이 무늬 그대로인지 재고, 찍은 모습은 capture_sharp_monitor.png로 남긴다
+        /// (고르기 창이 그 모니터를 가득 덮으므로 진짜 화면 내용은 들어가지 않는다). 막대 글자가 또렷한지는 사람이 이 그림으로 본다.
+        static void CapSharpMonitorChecks()
+        {
+            CaptureSession ses = null;
+            try
+            {
+                var real = CaptureDesk.Layout().FirstOrDefault(x => SharpWindow.Needed(x));
+                if (real == null)
+                {
+                    Cli.Print("       참고: 배율이 주 화면과 다른 모니터가 없어, 그런 모니터에서 고르기 화면이 또렷한지는 이 PC에서 볼 수 없었음");
+                    return;
+                }
+                Box r = real.Real;
+                var px = new byte[(long)r.Width * r.Height * 4];
+                for (int y = 0; y < r.Height; y++)
+                {
+                    for (int x = 0; x < r.Width; x++)
+                    {
+                        int tile = (x / 160 + y / 120) % 3;
+                        byte v = 240;
+                        if (tile == 0) v = (byte)(((x + y) & 1) == 0 ? 255 : 0);
+                        else if (tile == 1) v = (byte)(x % 3 == 0 ? 40 : 250);
+                        long i = ((long)y * r.Width + x) * 4;
+                        px[i] = v;
+                        px[i + 1] = v;
+                        px[i + 2] = v;
+                        px[i + 3] = 255;
+                    }
+                }
+                var desk = CaptureDesk.Fake(new[] { r }, new[] { px }, 1);
+                desk.Screens[0].Dip = real.Dip;
+                ses = new CaptureSession(desk, "area", true);
+                var chosen = new Rect(r.X + Math.Floor(r.Width * 0.2), r.Y + Math.Floor(r.Height * 0.25), Math.Floor(r.Width * 0.4), Math.Floor(r.Height * 0.4));
+                ses.MoveTo(new Point(chosen.Right - 30, chosen.Bottom - 30));
+                ses.Select.Choose(chosen, false);
+                ses.ShowQuietlyForTest();
+                PumpUi(700);
+                // 막대 단추의 설명 풍선: 모니터별 배율 창에서는 마우스 아래 자리를 직접 받는다(WPF가 셈한 자리는 그 모니터에서 어긋난다)
+                var tipped = TipButtons(ses.Overlays[0].Layer);
+                int placedN = 0;
+                Point cur = real.ToDip(CaptureDesk.CursorNow());
+                foreach (var tb in tipped)
+                {
+                    var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null, new object[] { true }, null);
+                    tb.RaiseEvent(opening);
+                    if (ToolTipService.GetPlacement(tb) == System.Windows.Controls.Primitives.PlacementMode.Absolute && Math.Abs(ToolTipService.GetHorizontalOffset(tb) - (real.Dip.X + cur.X)) < 40 && Math.Abs(ToolTipService.GetVerticalOffset(tb) - (real.Dip.Y + cur.Y + 22)) < 40) placedN++;
+                }
+                Check("배율이 다른 모니터: 막대 단추의 설명 풍선은 마우스 아래 자리를 직접 받는다", tipped.Count > 0 && placedN == tipped.Count, placedN + "/" + tipped.Count + "개");
+                var shot = CaptureDesk.GrabFrame(r);
+                ses.Cancel();
+                ses = null;
+                Check("배율이 다른 모니터: 고르기 창이 모니터별 배율 창으로 그 모니터를 가득 덮는다", shot.W == r.Width && shot.H == r.Height, r.Width + "×" + r.Height + " · 배율 " + Math.Round(real.Scale * 100) + "%");
+                // 고른 곳 안쪽(테두리·손잡이·크기 글자를 피해 40픽셀 안)은 어둡게 덮이지 않으니 지어낸 무늬와 한 픽셀도 다르지 않아야 한다
+                int x0 = (int)chosen.X - r.X + 40, y0 = (int)chosen.Y - r.Y + 40, x1 = (int)chosen.Right - r.X - 40, y1 = (int)chosen.Bottom - r.Y - 40;
+                long same = 0, all = 0;
+                for (int y = y0; y < y1; y++)
+                {
+                    for (int x = x0; x < x1; x++)
+                    {
+                        long i = ((long)y * r.Width + x) * 4;
+                        int got = shot.Px[y * r.Width + x];
+                        all++;
+                        if (((got >> 16) & 255) == px[i + 2] && ((got >> 8) & 255) == px[i + 1] && (got & 255) == px[i]) same++;
+                    }
+                }
+                double share = all == 0 ? 0 : (double)same / all;
+                Check("배율이 다른 모니터: 고른 곳 안은 1픽셀 무늬까지 그대로 보인다", share > 0.999, "같은 픽셀 " + share.ToString("0.0000") + " · " + all + "픽셀");
+                var bytes = new byte[shot.Px.Length * 4];
+                Buffer.BlockCopy(shot.Px, 0, bytes, 0, bytes.Length);
+                string path = P("capture_sharp_monitor.png");
+                SavePng(path, shot.W, shot.H, bytes);
+                Check("창 그림 capture_sharp_monitor.png(지어낸 화면 위의 고르기 화면)", new FileInfo(path).Length > 4000, shot.W + "×" + shot.H);
+            }
+            catch (Exception ex)
+            {
+                Check("배율이 다른 모니터에 고르기 창이 뜬다", false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                if (ses != null) ses.Cancel();
+                PumpUi(150);
+            }
+        }
+
+        /// 설명 풍선이 달린 단추들(보이는 것만)
+        static List<Button> TipButtons(DependencyObject root)
+        {
+            var found = new List<Button>();
+            var todo = new Stack<DependencyObject>();
+            todo.Push(root);
+            while (todo.Count > 0)
+            {
+                var d = todo.Pop();
+                var b = d as Button;
+                if (b != null && b.ToolTip != null && b.IsVisible) found.Add(b);
+                int n = VisualTreeHelper.GetChildrenCount(d);
+                for (int i = 0; i < n; i++) todo.Push(VisualTreeHelper.GetChild(d, i));
+            }
+            return found;
         }
 
         // ── 창 그림(사람이 눈으로 본다) ──
