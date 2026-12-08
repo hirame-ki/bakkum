@@ -47,8 +47,9 @@
 - .github/CODEOWNERS에 적힌 파일(src/Common.cs, src/Installer.cs, src/Updater.cs, build.ps1, CLAUDE.md, DESIGN.md, LICENSE, NOTICE.txt, .github 폴더)을 협업자가 고친 PR은 관리자 승인을 받는다. 고치기 전에 작업자에게 알린다.
 - 키·토큰·비밀번호를 코드·저장소·이슈·PR·기록에 넣지 않는다.
 - 진짜 학생·학교 자료를 쓰지 않는다. 시험 자료와 예시 이름은 지어낸다. 학생 사진·목소리·개인정보는 AI로 보내지 않는다.
-- AI 연결 시험은 가짜 서버(tools/mock_ai.py, tools/mock_claude.py)로 한다. 작업자의 진짜 AI 계정·키를 쓰는 시험은 먼저 묻는다.
+- AI 연결 시험은 가짜 서버(tools/mock_ai.py, tools/mock_claude.py, tools/mock_agy.py)로 한다. 작업자의 진짜 AI 계정·키를 쓰는 시험은 먼저 묻는다.
 - V3·한컴 보안 승인 같은 보안 창을 대신 누르지 않는다. 보안 설정이나 V3 예외를 바꾸지 않는다.
 - 바꿈이 Claude 로그인 토큰을 꺼내 쓰거나 저장하게 만들지 않는다. Claude 구독은 진짜 Claude Code를 거친다.
+- 구글 계정의 Gemini도 같다. 구글의 공식 Antigravity CLI(agy)를 고치지 않고 ACP로 부르는 길만 쓴다. Antigravity 로그인 토큰을 꺼내 쓰거나, 공식 프로그램인 척 구글 서버에 직접 묻게 만들지 않는다.
 - 다른 앱(캡컷 등)은 기능만 참고한다. 이름·아이콘·문구·코드는 베끼지 않는다.
 - build·dist 폴더와 시험 결과 파일은 커밋하지 않는다.

@@ -49,7 +49,8 @@
 #   photocut (Photo -> remove background on dropped photos: menu, the download question, many photos, stop, EXIF
 #   orientation, transparent PNG and a 48MP photo, with a fake mask in place of the model. Never downloads or runs the real model).
 # - net is the AI connection test (/selftest-net): OpenRouter and ChatGPT sign-in, refresh and sign-out,
-#   and Claude Code, against fake servers on this PC (tools\mock_ai.py, tools\mock_claude.py).
+#   Claude Code and the Antigravity CLI, against fakes on this PC (tools\mock_ai.py, tools\mock_claude.py,
+#   tools\mock_agy.py).
 #   Nothing goes to the internet. Needs Python 3 with the cryptography package (pip install cryptography).
 # - These read sample files that must be put in -Dir first (the owner hands them over as a test-materials
 #   folder): photo, pdf, doc, format, media, ai (clear.png, scan.pdf, tbl.pdf), whisper / whisperturbo

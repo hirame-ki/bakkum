@@ -121,6 +121,7 @@ HTML → PPT는 화면 그대로 옮깁니다. HTML 슬라이드는 장마다 �
 |---|---|
 | Claude | 선생님의 Claude Pro·Max 구독. 이 PC에 설치한 Claude Code에 로그인해 두면 이어 씁니다. |
 | ChatGPT | 선생님의 ChatGPT Plus·Pro 요금제. OpenAI의 'Sign in with ChatGPT'로 로그인합니다. |
+| Antigravity (시험 기능) | 선생님 구글 계정의 Gemini(무료 계정도 됩니다). 이 PC에 설치한 구글의 Antigravity CLI에 로그인해 두면 이어 씁니다. |
 | Gemini | Google AI Studio에서 만든 API 키 |
 | OpenRouter | OpenRouter 계정의 무료 AI 모델 |
 
@@ -174,7 +175,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\run_tests.ps1 -Dir C:\bakkum-te
 powershell -ExecutionPolicy Bypass -File .\tools\run_tests.ps1 -Dir C:\bakkum-test -Suites capture   # 화면 캡처(창 그림을 capture_*.png로 남김)
 ```
 
-AI 연결은 이 PC 안의 가짜 서버(`tools\mock_ai.py`, 가짜 Claude Code `tools\mock_claude.py`)로 시험합니다. 진짜 서비스에는 연결하지 않습니다. 파이썬 3과 cryptography 패키지가 필요합니다.
+AI 연결은 이 PC 안의 가짜 서버(`tools\mock_ai.py`, 가짜 Claude Code `tools\mock_claude.py`, 가짜 Antigravity CLI `tools\mock_agy.py`)로 시험합니다. 진짜 서비스에는 연결하지 않습니다. 파이썬 3과 cryptography 패키지가 필요합니다.
 
 화면 없이 변환만 해 볼 수도 있습니다.
 

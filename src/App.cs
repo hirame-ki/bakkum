@@ -505,7 +505,7 @@ namespace Bakkum
         public static void AskToSetUpAi()
         {
             int n = Dialog.Ask(null, Theme.Sky, "ai", "AI 연결이 아직 없어요",
-                "요약·번역·문제 만들기는 AI를 연결한 뒤에 쓸 수 있어요. 쓰고 있는 Claude나 ChatGPT 구독, 무료 Gemini 키 가운데 하나를 고르면 돼요.",
+                "요약·번역·문제 만들기는 AI를 연결한 뒤에 쓸 수 있어요. 쓰고 있는 Claude나 ChatGPT 구독, 구글 계정(Antigravity), 무료 Gemini 키 가운데 하나를 고르면 돼요.",
                 null, "나중에", "설정 열기");
             if (n == 1) OpenSettings("ai");
         }
