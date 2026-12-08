@@ -10,6 +10,8 @@
 #   Never use a folder that holds real school or student files.
 # - The default suites make their own test files (patterned video, beeps, invented documents) and need
 #   nothing in -Dir: video, record, proxyquick, phone, update, look (styles and the usage signal, fake server on this PC),
+#   videoui (the video editor window only, shown off screen: + buttons, bottom buttons, the collapsible sections and
+#   jump row of the right panel; a quick subset of video, pictures are left in videojob),
 #   web (HTML slides as they look: invented slide decks shot with this PC's Edge or Chrome, no internet; a folder
 #   named web_extra in -Dir, if present, is also converted so real decks can be checked by eye),
 #   webdoc (HTML to PDF for ordinary web documents: printed by the browser with selectable text; a large deck file,

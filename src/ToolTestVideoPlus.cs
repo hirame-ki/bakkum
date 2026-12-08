@@ -5,10 +5,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace Bakkum
@@ -65,6 +67,158 @@ namespace Bakkum
             }
         }
 
+        /// 빠른 묶음(videoui): 편집 창만 화면 밖에 띄워 + 단추·아래 단추·접는 구역을 본다. 긴 영상 시험(video)을 다 돌리지 않아도 된다.
+        static void VideoUiTests()
+        {
+            Cli.Print("[영상 편집 창(빠른 묶음)]");
+            if (string.IsNullOrEmpty(AppInfo.DataDirOverride))
+            {
+                Check("자료 폴더를 임시로 바꾸고 시험한다", false, "선생님의 진짜 자료 폴더를 건드리지 않으려고 멈췄어요.");
+                return;
+            }
+            Directory.CreateDirectory(P("videojob"));
+            VWaveOut.Silent = true;
+            string moving = V("ui_움직임.mp4");
+            string tone = V("ui_tone.wav");
+            WriteWav(tone, 5.0, delegate (double t) { return 0.2 * Math.Sin(2 * Math.PI * 440 * t); });
+            var mp = new VProject { Aspect = "16:9", SourceW = 640, SourceH = 360, Fps = 30, Duck = false };
+            mp.Clips.Add(new VClip { Kind = "color", Rgb = 0x2F6FED, Dur = 5 });
+            mp.Sounds.Add(new VSound { Kind = "file", Path = tone, Start = 0, In = 0, Out = 5 });
+            ExportNow(mp, PlanFor(moving, 640, 360, 0, 5), null);
+            var pm = Probe(moving);
+            Check("시험용 영상을 만든다(5초)", pm != null && pm.HasVideo && Near(pm.Seconds, 5, 0.2), "");
+            if (pm == null) return;
+            EditorPlus(moving);
+        }
+
+        /// 화면 밖에 띄운 창을 그림으로 남긴다(눈으로 확인)
+        static void ShotWindow(Window w, string name)
+        {
+            var root = (FrameworkElement)VisualTreeHelper.GetChild(w, 0);
+            root.UpdateLayout();
+            Settle();
+            const double scale = 1.5;
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth * scale), (int)Math.Ceiling(root.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            rtb.Render(root);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            string dir = P("videojob");
+            Directory.CreateDirectory(dir);
+            using (var f = File.Create(Path.Combine(dir, name))) enc.Save(f);
+        }
+
+        /// 오른쪽 칸: 소제목마다 접는 구역, 맨 위의 바로가기 줄
+        static void PanelSections(VideoEditor w, bool big)
+        {
+            string size = big ? "보통 창" : "작은 창";
+            VideoEditor.ResetSectionsForTest();
+            try
+            {
+                w.TabForTest("sound");
+                Settle();
+                w.TabForTest("edit");
+                Settle();
+                var names = w.SectionNamesForTest;
+                var jump = w.JumpTextsForTest;
+                Check("구역(" + size + "): 편집 칸의 소제목이 구역이 되고, 바로가기 줄에 같은 차례로 나온다", names.Count >= 4 && w.JumpShownForTest && jump.Count == names.Count + 1 && jump.Take(names.Count).SequenceEqual(names) && jump[jump.Count - 1] == "모두 접기",
+                    string.Join(" · ", jump));
+                Check("구역(" + size + "): 바로가기 줄은 두 줄을 넘지 않는다", w.JumpHeightForTest > 20 && w.JumpHeightForTest <= 70, w.JumpHeightForTest.ToString("0") + "px");
+                if (big) ShotWindow(w, "panel_sections_open.png");
+                double longPanel = w.PanelScrollableForTest;
+
+                // 바로가기: 맨 끝 구역으로
+                string lastName = names[names.Count - 1];
+                w.ClickJumpForTest(lastName);
+                Settle();
+                Check("구역(" + size + "): 바로가기를 누르면 그 구역이 보이는 곳으로 내려가고 불이 켜진다", w.PanelOffsetForTest > 0 && w.SectionTopForTest(lastName) >= -1 && w.JumpLitForTest == lastName,
+                    "내려간 만큼 " + w.PanelOffsetForTest.ToString("0") + " · 소제목 자리 " + w.SectionTopForTest(lastName).ToString("0") + " · 불 " + w.JumpLitForTest);
+                w.ClickJumpForTest(names[0]);
+                Settle();
+                Check("구역(" + size + "): 첫 구역 바로가기는 소제목을 칸 맨 위에 둔다", Math.Abs(w.SectionTopForTest(names[0]) - 4) <= 3 || w.PanelOffsetForTest == 0, "소제목 자리 " + w.SectionTopForTest(names[0]).ToString("0"));
+
+                // 접기: 소제목을 누르면 접히고, 칸을 다시 그려도·다른 칸에 다녀와도 그대로
+                w.ToggleSectionForTest(names[0]);
+                Settle();
+                bool shut = !w.SectionOpenForTest(names[0]);
+                w.RefreshPanelForTest();
+                Settle();
+                bool still = !w.SectionOpenForTest(names[0]);
+                w.TabForTest("look");
+                Settle();
+                w.TabForTest("edit");
+                Settle();
+                Check("구역(" + size + "): 소제목을 누르면 접히고, 다시 그려도·다른 칸에 다녀와도 접힌 채다", shut && still && !w.SectionOpenForTest(names[0]) && w.SectionOpenForTest(names[1]), shut + " · " + still);
+                // 접어 둔 구역도 바로가기를 누르면 펴진다
+                w.ClickJumpForTest(names[0]);
+                Settle();
+                Check("구역(" + size + "): 접어 둔 구역은 바로가기를 누르면 펴진다", w.SectionOpenForTest(names[0]), "");
+
+                // 모두 접기: 소제목만 남아 한눈에 보인다(보통 창에서는 내릴 것이 없다)
+                w.ClickJumpForTest("모두 접기");
+                Settle();
+                bool allShut = w.SectionNamesForTest.All(n => !w.SectionOpenForTest(n));
+                Check("구역(" + size + "): '모두 접기'를 누르면 다 접히고 단추가 '모두 펴기'로 바뀐다", allShut && w.JumpTextsForTest.Last() == "모두 펴기", "");
+                if (big)
+                {
+                    Check("구역(보통 창): 모두 접으면 편집 칸에서 내려야 하는 길이가 3분의 1 아래로 줄어든다", w.PanelScrollableForTest < longPanel / 3 && longPanel > 100, "펴면 " + longPanel.ToString("0") + "px 더 내려야 함 → 접으면 " + w.PanelScrollableForTest.ToString("0") + "px");
+                    ShotWindow(w, "panel_sections_shut.png");
+                }
+                w.ClickJumpForTest("모두 펴기");
+                Settle();
+                Check("구역(" + size + "): '모두 펴기'로 다시 다 펴진다", w.SectionNamesForTest.All(n => w.SectionOpenForTest(n)) && w.JumpTextsForTest.Last() == "모두 접기", "");
+
+                // 칸마다: 구역이 셋 이상이면 바로가기 줄이 있고, 둘 이하면 없다
+                var seen = new List<string>();
+                bool rule = true;
+                foreach (string id in new[] { "edit", "subtitle", "deco", "ratio", "sound", "look", "redact", "teacher", "export" })
+                {
+                    w.TabForTest(id);
+                    Settle();
+                    int n = w.SectionNamesForTest.Count;
+                    if (w.JumpShownForTest != (n >= 3)) rule = false;
+                    if (w.JumpHeightForTest > 70) rule = false;
+                    seen.Add(id + " " + n + (w.JumpShownForTest ? "(줄 " + w.JumpHeightForTest.ToString("0") + ")" : ""));
+                }
+                Check("구역(" + size + "): 칸마다 구역이 셋 이상일 때만 바로가기 줄이 있고 두 줄을 넘지 않는다", rule, string.Join(" · ", seen));
+
+                // 자막을 골랐을 때가 구역이 가장 많다
+                w.SeekForTest(1.0);
+                w.TimelineForTest.Plus("sub");
+                Settle();
+                var newSub = w.ProjectForTest.Items.FirstOrDefault(i => i.Subtitle);
+                Check("구역(" + size + "): 자막을 골랐을 때(구역 " + w.SectionNamesForTest.Count + "개)도 바로가기 줄이 두 줄을 넘지 않는다", newSub != null && w.TabId == "subtitle" && w.SectionNamesForTest.Count >= 8 && w.JumpHeightForTest <= 70, string.Join(" · ", w.JumpTextsForTest) + " · 줄 " + w.JumpHeightForTest.ToString("0"));
+                if (big) ShotWindow(w, "panel_sections_subtitle.png");
+
+                // + 로 넣은 것: 그 구역을 접어 두었어도 펴서 설정을 보인다
+                w.TabForTest("deco");
+                Settle();
+                w.SeekForTest(1.0);
+                w.TimelineForTest.Plus("deco");
+                Settle();
+                bool picked = w.ClickPicker("제목 글자");
+                Settle();
+                if (picked && w.SectionNamesForTest.Contains("고른 것"))
+                {
+                    Check("구역(" + size + "): 글자를 골랐을 때(구역 " + w.SectionNamesForTest.Count + "개)도 바로가기 줄이 두 줄을 넘지 않는다", w.SectionNamesForTest.Count >= 8 && w.JumpHeightForTest <= 70, string.Join(" · ", w.JumpTextsForTest) + " · 줄 " + w.JumpHeightForTest.ToString("0"));
+                    w.ToggleSectionForTest("고른 것");
+                    Settle();
+                    bool wasShut = !w.SectionOpenForTest("고른 것");
+                    w.KeyForTest(Key.Escape);
+                    w.TimelineForTest.Plus("deco");
+                    Settle();
+                    w.ClickPicker("제목 글자");
+                    Settle();
+                    Check("구역(" + size + "): +로 새로 넣으면 접어 둔 '고른 것' 구역을 펴서 설정을 보인다", wasShut && w.SectionOpenForTest("고른 것") && w.SectionTopForTest("고른 것") >= -8, "접었음 " + wasShut + " · 넣은 것 " + w.ProjectForTest.Items.Count + "개 · 고르기 창 " + w.PickerOpen + " · 펴짐 " + w.SectionOpenForTest("고른 것") + " · 소제목 자리 " + w.SectionTopForTest("고른 것").ToString("0"));
+                    if (big) ShotWindow(w, "panel_sections_deco.png");
+                }
+                if (!picked) Check("구역(" + size + "): +로 글자를 넣을 수 있다", false, "고르기 창에서 '제목'을 누르지 못함 · " + string.Join(",", w.SectionNamesForTest));
+            }
+            finally
+            {
+                VideoEditor.ResetSectionsForTest();
+            }
+        }
+
         static void EditorPlus(string moving)
         {
             Cli.Print("[영상 편집 창: 줄 이름 옆 + ·아래 빈 곳 단추]");
@@ -75,6 +229,15 @@ namespace Bakkum
                 PlusButtons(w);
                 PlusInserts(w);
                 FootButtonsWork(w);
+                w.Close();
+                w = null;
+                // 오른쪽 칸의 접는 구역·바로가기 줄
+                w = OpenEditorOffscreen(moving, 1280, 760);
+                PanelSections(w, true);
+                w.Close();
+                w = null;
+                w = OpenEditorOffscreen(moving, 1060, 580);
+                PanelSections(w, false);
                 w.Close();
                 w = null;
                 // 작은 화면(1366×768에 125%면 창이 약 1060×580): 고르기 창·아래 줄이 잘리거나 겹치지 않는다

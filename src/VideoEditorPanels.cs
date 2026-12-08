@@ -34,9 +34,10 @@ namespace Bakkum
 
         void RefreshPanel(bool focus)
         {
-            if (panel == null || project == null) return;
+            if (panelRoot == null || project == null) return;
             double offset = panelScroll.VerticalOffset;
             bool sameTab = panelShownTab == tab;
+            if (!sameTab) jumpPick = null;
             panelShownTab = tab;
             building = true;
             groupCounter = 0;
@@ -45,7 +46,9 @@ namespace Bakkum
             liveSliders.Clear();
             try
             {
-                panel.Children.Clear();
+                panel = panelRoot;
+                panelRoot.Children.Clear();
+                sections.Clear();
                 proxyHint = null;
                 switch (tab)
                 {
@@ -68,7 +71,9 @@ namespace Bakkum
             finally
             {
                 building = false;
+                panel = panelRoot;
             }
+            BuildJump();
             RefreshBar();
             RefreshFoot();
             if (sameTab) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate { panelScroll.ScrollToVerticalOffset(offset); }));
@@ -102,11 +107,228 @@ namespace Bakkum
             panel.Children.Add(t);
         }
 
+        // ── 구역: 소제목마다 접었다 펼 수 있고, 칸 맨 위의 바로가기 줄에서 한 번에 간다 ──
+        // (오른쪽 칸이 길어 설정을 찾으려면 한참 내려야 했다. 소제목이 곧 차례가 된다.)
+
+        sealed class PanelSection
+        {
+            public string Key, Name;
+            public Border Head;
+            public StackPanel Body;
+            public System.Windows.Shapes.Path Arrow;
+            public Button Jump;
+        }
+
+        readonly List<PanelSection> sections = new List<PanelSection>();
+        /// 접어 둔 구역(칸 이름:구역 이름). 창을 닫았다 열어도 프로그램이 켜져 있는 동안은 그대로다.
+        static readonly HashSet<string> sectionShut = new HashSet<string>();
+        /// 바로가기로 고른 구역(끝 쪽 구역은 맨 위까지 못 올라오므로, 스크롤 자리 대신 이것으로 불을 켠다)
+        string jumpPick;
+        Button jumpAll;
+
         void Label(string s)
         {
-            var t = Theme.Text(s, 13, FontWeights.Bold, Theme.Ink2);
-            t.Margin = new Thickness(0, 18, 0, 7);
-            panel.Children.Add(t);
+            Label(s, null);
+        }
+
+        /// 소제목 = 새 구역의 시작. 이 뒤에 넣는 것은 다음 소제목까지 이 구역에 든다. chip은 바로가기 줄에 쓸 짧은 이름.
+        void Label(string s, string chip)
+        {
+            string name = chip ?? ShortSection(s);
+            string key = tab + ":" + name;
+            int same = sections.Count(x => x.Name == name);
+            if (same > 0) key += "#" + (same + 1);
+            var sec = new PanelSection { Key = key, Name = name };
+            bool open = !sectionShut.Contains(key);
+
+            sec.Arrow = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M1,1 L5,5 L9,1"),
+                Stroke = Theme.Ink3,
+                StrokeThickness = 1.8,
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Width = 10,
+                Height = 6,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 1, 2, 0),
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                IsHitTestVisible = false
+            };
+            DockPanel.SetDock(sec.Arrow, Dock.Right);
+            var row = new DockPanel();
+            row.Children.Add(sec.Arrow);
+            row.Children.Add(Theme.Text(s, 13, FontWeights.Bold, Theme.Ink2));
+            sec.Head = new Border
+            {
+                Child = row,
+                Background = Brushes.Transparent,
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(6, 5, 6, 5),
+                Margin = new Thickness(-6, 13, -6, 2),
+                Cursor = Cursors.Hand,
+                Focusable = true
+            };
+            sec.Body = new StackPanel();
+            var head = sec.Head;
+            head.MouseEnter += delegate { head.Background = Theme.Sheet2; };
+            head.MouseLeave += delegate { head.Background = Brushes.Transparent; };
+            head.MouseLeftButtonUp += delegate (object o, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                SetSection(sec, sec.Body.Visibility != Visibility.Visible);
+            };
+            head.KeyDown += delegate (object o, KeyEventArgs e)
+            {
+                if (e.Key != Key.Enter && e.Key != Key.Space) return;
+                e.Handled = true;
+                SetSection(sec, sec.Body.Visibility != Visibility.Visible);
+            };
+            panelRoot.Children.Add(sec.Head);
+            panelRoot.Children.Add(sec.Body);
+            sections.Add(sec);
+            ShowSection(sec, open);
+            panel = sec.Body;
+        }
+
+        /// 바로가기 줄에 쓸 짧은 이름: ' · ' 뒤(시간 같은 것)와 끝의 개수는 떼고, 길면 줄인다
+        static string ShortSection(string s)
+        {
+            int cut = s.IndexOf(" · ", StringComparison.Ordinal);
+            if (cut > 0) s = s.Substring(0, cut);
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\s*\d+개$", "").Trim();
+            return s.Length > 9 ? s.Substring(0, 8) + "…" : s;
+        }
+
+        void ShowSection(PanelSection sec, bool open)
+        {
+            sec.Body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            sec.Arrow.RenderTransform = open ? null : new RotateTransform(-90);
+            System.Windows.Automation.AutomationProperties.SetName(sec.Head, sec.Name + (open ? " 구역 접기" : " 구역 펴기"));
+        }
+
+        void SetSection(PanelSection sec, bool open)
+        {
+            if (open) sectionShut.Remove(sec.Key);
+            else sectionShut.Add(sec.Key);
+            ShowSection(sec, open);
+            RefreshJumpAll();
+            panelRoot.UpdateLayout();
+            MarkJump();
+        }
+
+        /// 그 조각(소제목 줄)이 든 구역이 접혀 있으면 편다. 폈으면 true.
+        bool OpenSectionOf(FrameworkElement head)
+        {
+            var sec = sections.FirstOrDefault(x => x.Head == head);
+            if (sec == null || sec.Body.Visibility == Visibility.Visible) return false;
+            SetSection(sec, true);
+            return true;
+        }
+
+        void WireJump()
+        {
+            panelScroll.ScrollChanged += delegate { MarkJump(); };
+            // 손으로 스크롤하면 그때부터는 스크롤 자리로 불을 켠다
+            panelScroll.PreviewMouseWheel += delegate { jumpPick = null; };
+        }
+
+        Button JumpButton(string text, string tip)
+        {
+            var b = Theme.MakeButton(text, "Quiet");
+            b.Height = 26;
+            b.FontSize = 12.5;
+            b.FontWeight = FontWeights.Bold;
+            b.Padding = new Thickness(7, 0, 7, 0);
+            b.Margin = new Thickness(0, 0, 1, 2);
+            b.Foreground = Theme.Ink3;
+            b.ToolTip = tip;
+            return b;
+        }
+
+        /// 바로가기 줄을 지금 칸의 구역들로 다시 만든다. 구역이 둘 이하면 줄을 숨긴다(내릴 것이 없는 칸).
+        void BuildJump()
+        {
+            panelJump.Children.Clear();
+            jumpAll = null;
+            if (sections.Count < 3)
+            {
+                panelJumpWrap.Visibility = Visibility.Collapsed;
+                return;
+            }
+            foreach (var x in sections)
+            {
+                var sec = x;
+                sec.Jump = JumpButton(sec.Name, sec.Name + " 구역으로 가기");
+                sec.Jump.Click += delegate { JumpTo(sec); };
+                panelJump.Children.Add(sec.Jump);
+            }
+            jumpAll = JumpButton("", null);
+            jumpAll.Foreground = H.DeepBrush;
+            jumpAll.Click += delegate
+            {
+                bool open = sections.All(s => s.Body.Visibility != Visibility.Visible);
+                foreach (var s in sections)
+                {
+                    if (open) sectionShut.Remove(s.Key);
+                    else sectionShut.Add(s.Key);
+                    ShowSection(s, open);
+                }
+                jumpPick = null;
+                RefreshJumpAll();
+                panelRoot.UpdateLayout();
+                if (!open) panelScroll.ScrollToTop();
+                MarkJump();
+            };
+            panelJump.Children.Add(jumpAll);
+            RefreshJumpAll();
+            panelJumpWrap.Visibility = Visibility.Visible;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(MarkJump));
+        }
+
+        void RefreshJumpAll()
+        {
+            if (jumpAll == null) return;
+            bool allShut = sections.Count > 0 && sections.All(s => s.Body.Visibility != Visibility.Visible);
+            jumpAll.Content = allShut ? "모두 펴기" : "모두 접기";
+            jumpAll.ToolTip = allShut ? "접어 둔 구역을 모두 펴요" : "구역을 모두 접어 소제목만 한눈에 봐요";
+        }
+
+        /// 그 구역으로: 접혀 있으면 펴고, 소제목이 칸 맨 위에 오게 내린다
+        void JumpTo(PanelSection sec)
+        {
+            if (sec.Body.Visibility != Visibility.Visible) SetSection(sec, true);
+            jumpPick = sec.Key;
+            panelRoot.UpdateLayout();
+            var at = sec.Head.TranslatePoint(new Point(0, 0), panelRoot);
+            panelScroll.ScrollToVerticalOffset(Math.Max(0, at.Y - 4));
+            MarkJump();
+        }
+
+        /// 지금 보고 있는 구역의 바로가기에 불을 켠다
+        void MarkJump()
+        {
+            if (panelJumpWrap == null || panelJumpWrap.Visibility != Visibility.Visible || sections.Count == 0) return;
+            PanelSection cur = null;
+            if (jumpPick != null) cur = sections.FirstOrDefault(s => s.Key == jumpPick);
+            if (cur == null)
+            {
+                double top = panelScroll.VerticalOffset + 14;
+                foreach (var s in sections)
+                {
+                    if (!panelRoot.IsAncestorOf(s.Head)) continue;
+                    if (s.Head.TranslatePoint(new Point(0, 0), panelRoot).Y <= top) cur = s;
+                }
+            }
+            foreach (var s in sections)
+            {
+                if (s.Jump == null) continue;
+                bool on = s == cur;
+                s.Jump.Foreground = on ? H.DeepBrush : Theme.Ink3;
+                if (on) s.Jump.Background = H.TintBrush;
+                else s.Jump.ClearValue(Control.BackgroundProperty);
+            }
         }
 
         void Chips(string[] ids, string[] labels, string current, Action<string> pick)
@@ -406,7 +628,7 @@ namespace Bakkum
             var c = CurrentClip;
             if (c != null)
             {
-                Label(ClipName(c));
+                Label(ClipName(c), "조각");
                 if (c.Kind == "video")
                 {
                     Hint("원본 " + Clock(c.In) + " ~ " + Clock(c.Out) + " · 지금 길이 " + Sec(c.Length));
@@ -434,7 +656,7 @@ namespace Bakkum
                         Swatches(Colors, c.Rgb, v => SetClip(null, x => x.Rgb = v));
                     }
                 }
-                Label("앞 조각에서 넘어가기");
+                Label("앞 조각에서 넘어가기", "넘어가기");
                 Chips(new[] { "none", "cross", "black", "white", "slide", "wipe", "zoom" }, new[] { "바로", "겹치기", "검게", "하얗게", "밀기", "닦기", "다가가기" }, c.Trans ?? "none", v =>
                 {
                     SetClip(null, x => x.Trans = v);
@@ -1001,12 +1223,12 @@ namespace Bakkum
 
             VoiceSection(it);
 
-            Label("찾아 바꾸기");
+            Label("찾아 바꾸기", "바꾸기");
             Field(findText, "찾을 말", false, v => findText = v);
             Field(replaceText, "바꿀 말", false, v => replaceText = v);
             Act("자막에서 모두 바꾸기", "Line", ReplaceAll);
 
-            Label("모든 자막 옮기기");
+            Label("모든 자막 옮기기", "옮기기");
             Hint("소리보다 자막이 늦거나 빠를 때 한꺼번에 맞춰요.");
             Buttons(new[] { "-1초", "-0.1초", "+0.1초", "+1초" }, new Action[]
             {
@@ -1014,7 +1236,7 @@ namespace Bakkum
             });
 
             var subs = project.Items.Where(i => i.Subtitle).OrderBy(i => i.Start).ToList();
-            Label("자막 " + subs.Count + "개");
+            Label("자막 " + subs.Count + "개", "목록");
             foreach (var s in subs.Take(400))
             {
                 var ss = s;
@@ -1092,7 +1314,7 @@ namespace Bakkum
             }
             SliderRow("크기", 0.025, 0.16, it.Size, 0.005, v => Math.Round(v * 1000) / 10 + "", v => SetItem("size", x => x.Size = v));
             Toggle("굵게", null, it.Bold, v => SetItem(null, x => x.Bold = v));
-            Label("글자 색");
+            Label("글자 색", "색");
             Swatches(Colors, it.Rgb, v => SetItem(null, x => x.Rgb = v));
             SliderRow("테두리", 0, 0.3, it.Outline, 0.01, Pct, v => SetItem("outline", x => x.Outline = v));
             if (it.Outline > 0.005)
@@ -1110,21 +1332,21 @@ namespace Bakkum
                 Swatches(new uint[] { 0x15161A, 0xFFFFFF, 0xFFD447, 0x38C7B8, 0xFF8473 }, it.BoxRgb, v => SetItem(null, x => x.BoxRgb = v));
                 SliderRow("상자 진하기", 0.1, 1, it.BoxAlpha, 0.05, Pct, v => SetItem("boxa", x => x.BoxAlpha = v));
             }
-            Label("줄 맞춤");
+            Label("줄 맞춤", "맞춤");
             Chips(new[] { "left", "center", "right" }, new[] { "왼쪽", "가운데", "오른쪽" }, it.Align, v => SetItem(null, x => x.Align = v));
-            Label("강조할 낱말");
+            Label("강조할 낱말", "강조");
             Field(it.Emph, "예: 구름, 비 (쉼표로 여럿)", false, v => SetItem("emph", x => x.Emph = v));
             if (!string.IsNullOrWhiteSpace(it.Emph)) Swatches(new uint[] { 0xFFD447, 0xFF8473, 0x52D3A0, 0x6CA8FF, 0xFF8FC2 }, it.EmphRgb, v => SetItem(null, x => x.EmphRgb = v));
-            Label("나타날 때");
+            Label("나타날 때", "나타남");
             Chips(new[] { "none", "fade", "pop", "rise", "slide", "type" }, new[] { "바로", "서서히", "톡", "올라오기", "옆에서", "한 자씩" }, it.In, v => SetItem(null, x => x.In = v));
-            Label("사라질 때");
+            Label("사라질 때", "사라짐");
             Chips(new[] { "none", "fade" }, new[] { "바로", "서서히" }, it.Out, v => SetItem(null, x => x.Out = v));
         }
 
         /// 자막 칸의 '자막을 음성으로'. 자막을 고르지 않아도 보인다([모든 자막을 음성으로]). 목소리 고르기는 VideoVoice.cs.
         void VoiceSection(VItem it)
         {
-            Label("자막을 음성으로");
+            Label("자막을 음성으로", "음성");
             if (!project.Items.Any(i => i.Subtitle && !string.IsNullOrWhiteSpace(i.Text)))
             {
                 Hint("자막을 넣으면 그 글을 목소리로 읽어 음성으로 넣을 수 있어요.");
@@ -1516,9 +1738,9 @@ namespace Bakkum
                 NoteBox("화면이나 시간 막대에서 얹은 것을 누르면 여기서 모양·나타나기·움직임을 바꿀 수 있어요.");
                 return;
             }
-            Label(ItemTitle(it) + " · " + Clock(it.Start) + " ~ " + Clock(it.End));
+            Label(ItemTitle(it) + " · " + Clock(it.Start) + " ~ " + Clock(it.End), "고른 것");
             // +로 넣은 뒤에는 칸을 여기까지 내려 넣은 것의 설정을 바로 보인다
-            decoSelAnchor = (FrameworkElement)panel.Children[panel.Children.Count - 1];
+            decoSelAnchor = sections[sections.Count - 1].Head;
             switch (it.Kind)
             {
                 case "text":
@@ -1561,16 +1783,16 @@ namespace Bakkum
             }
             if (it.Kind != "text")
             {
-                Label("나타날 때");
+                Label("나타날 때", "나타남");
                 Chips(new[] { "none", "fade", "pop", "rise", "slide" }, new[] { "바로", "서서히", "톡", "올라오기", "옆에서" }, it.In, v => SetItem(null, x => x.In = v));
-                Label("사라질 때");
+                Label("사라질 때", "사라짐");
                 Chips(new[] { "none", "fade" }, new[] { "바로", "서서히" }, it.Out, v => SetItem(null, x => x.Out = v));
             }
             ItemLookSliders(it);
             ItemMotionSection(it);
 
             // 아래 빈 곳 단추와 같은 일(VideoEditorPlus.cs)
-            Label("시간·순서");
+            Label("시간·순서", "순서");
             Buttons(new[] { "여기서 시작", "여기서 끝" }, new Action[] { StartHere, EndHere });
             Buttons(new[] { "맨 앞으로", "맨 뒤로" }, new Action[] { delegate { ItemOrder(true); }, delegate { ItemOrder(false); } });
             Buttons(new[] { "복제 (Ctrl+D)", "지우기" }, new Action[] { Duplicate, DeleteSelected });
@@ -1825,7 +2047,7 @@ namespace Bakkum
 
             var c = CurrentClip;
             if (c == null) return;
-            Label(ClipName(c));
+            Label(ClipName(c), "조각");
             Chips(new[] { "fit", "fill" }, new[] { "전체 보이기", "꽉 채우기" }, c.Fit, v =>
             {
                 SetClip(null, x => x.Fit = v);
@@ -1895,7 +2117,7 @@ namespace Bakkum
                 delegate { SetClip(null, x => x.FlipV = !x.FlipV); }
             });
 
-            Label("가장자리 잘라 내기");
+            Label("가장자리 잘라 내기", "잘라 내기");
             SliderRow("왼쪽", 0, 0.45, c.CropX, 0.01, Pct, v => SetClip("cl", x =>
             {
                 double right = 1 - x.CropX - x.CropW;
@@ -1952,7 +2174,7 @@ namespace Bakkum
             var s = SelectedSound;
             if (s != null)
             {
-                Label(SoundTitle(s) + " · " + Clock(s.Start) + "부터 " + Sec(s.Length));
+                Label(SoundTitle(s) + " · " + Clock(s.Start) + "부터 " + Sec(s.Length), "고른 소리");
                 MusicCreditNote(s);
                 SliderRow("크기", 0, 2, s.Volume, 0.05, Pct, v => SetSound("vol", x => x.Volume = v));
                 SliderRow("서서히 커지기", 0, 5, s.FadeIn, 0.1, Sec, v => SetSound("fi", x => x.FadeIn = v));
@@ -1966,7 +2188,7 @@ namespace Bakkum
             var c = CurrentClip;
             if (c != null && c.Kind == "video")
             {
-                Label(ClipName(c) + "의 소리");
+                Label(ClipName(c) + "의 소리", "조각 소리");
                 Toggle("소리 끄기", null, c.Mute, v =>
                 {
                     SetClip(null, x => x.Mute = v);
@@ -1997,7 +2219,7 @@ namespace Bakkum
             Buttons(new[] { "배경 음악", "소리 파일" }, new Action[] { delegate { AddSoundDialog(true); }, delegate { AddSoundDialog(false); } });
             PanelFreeMusic();
 
-            Label("보면서 녹음하기");
+            Label("보면서 녹음하기", "녹음");
             if (recorder == null)
             {
                 Hint("누르면 그때 마이크를 켜요. 재생 위치부터 영상이 소리 없이 흐르고, 말한 목소리가 그 자리에 들어가요.");
@@ -2147,7 +2369,7 @@ namespace Bakkum
             Head("색·효과", "고른 조각의 색을 바꿔요. 위 '나란히 보기'를 켜면 왼쪽 반이 손대기 전 모습이에요.");
             var c = CurrentClip;
             if (c == null) return;
-            Label(ClipName(c));
+            Label(ClipName(c), "조각");
             Chips(new[] { "", "warm", "cool", "vivid", "soft", "gray", "old" }, new[] { "없음", "따뜻하게", "차갑게", "선명하게", "부드럽게", "흑백", "옛날 느낌" }, c.Filter ?? "", v => SetClip(null, x => x.Filter = v));
             SliderRow("밝기", -1, 1, c.Bright, 0.01, Signed, v => SetClip("br", x => x.Bright = v));
             SliderRow("대비", -1, 1, c.Contrast, 0.01, Signed, v => SetClip("ct", x => x.Contrast = v));
