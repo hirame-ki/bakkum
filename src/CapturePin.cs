@@ -47,6 +47,8 @@ namespace Bakkum
         readonly string title;
         /// 그림 한 픽셀이 창 좌표로 얼마인지의 역수(1.25 = 배율 125%)
         readonly double scale;
+        /// 화면에 한 번 그려졌다(그 뒤로는 모니터를 옮겨도 그리는 배율을 바꾸지 않는다)
+        bool settled;
         readonly double baseW, baseH;
         readonly Image picture;
         readonly Button closeButton;
@@ -456,7 +458,13 @@ namespace Bakkum
                 IntPtr h = new WindowInteropHelper(this).Handle;
                 SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x00000080);
                 lock (pins) handle = h;
+                // 고정한 그림의 약속은 '그림 1픽셀 = 화면 1픽셀'이다. 배율이 다른 모니터로 끌어 옮기면 WPF는 창을 새 배율만큼 다시 잡아
+                // 그림이 0.8배·1.25배로 그려진다(글자가 깨진다). 자리 잡은 뒤의 배율 바뀜은 받지 않아, 창과 그림을 픽셀 그대로 둔다.
+                // (자리 잡기 전의 바뀜은 받는다: 창을 띄울 모니터로 옮기는 중에 그 모니터의 배율을 받는 것이다. Dpi.Put)
+                var source = HwndSource.FromHwnd(h);
+                if (source != null) source.DpiChanged += delegate (object s, HwndDpiChangedEventArgs e) { if (settled) e.Handled = true; };
             };
+            ContentRendered += delegate { settled = true; };
             Loaded += delegate
             {
                 if (hinted) return;
@@ -1292,7 +1300,12 @@ namespace Bakkum
                 };
             }
             PlaceBar();
-            if (!bar.IsVisible) bar.Show();
+            if (!bar.IsVisible)
+            {
+                // 막대의 자리는 이 창의 좌표로 셈했다. 모니터가 여럿이면 픽셀로 놓아 엉뚱한 모니터에 만들어지지 않게 한다.
+                Dpi.Put(bar, Dpi.Of(this));
+                bar.Show();
+            }
             PlaceBar();
         }
 
@@ -1322,8 +1335,20 @@ namespace Bakkum
                 Log.Write("고정한 캡처 막대 자리 읽기 실패: " + ex.GetType().Name);
             }
             if (screens.Count == 0) screens.Add(WholeScreen());
-            Rect at = BarPlace(new Rect(pic.X - Edge, pic.Y - Edge, pic.Width + Edge * 2, pic.Height + Edge * 2), want, ScreenFor(pic, screens), BarShade);
+            // 막대 창은 제가 뜬 모니터의 배율로 그려진다. 고정한 그림이 다른 배율의 모니터로 옮겨 와 제 배율을 지키고 있으면
+            // 둘의 배율이 다르므로, 막대의 크기를 이 창의 좌표로 바꿔 셈한다(같으면 1).
+            double kb = BarScale(k);
+            want = new Size(want.Width * kb, want.Height * kb);
+            Rect at = BarPlace(new Rect(pic.X - Edge, pic.Y - Edge, pic.Width + Edge * 2, pic.Height + Edge * 2), want, ScreenFor(pic, screens), BarShade * kb);
             Dpi.SetPlace(bar, at.X, at.Y, k);
+        }
+
+        /// 막대 창의 한 점이 이 창(배율 k)의 몇 점인지. 막대를 아직 만들지 않았거나 배율이 같으면 1.
+        double BarScale(double k)
+        {
+            if (bar == null || k <= 0 || !DpiMode.PerMonitor || PresentationSource.FromVisual(bar) == null) return 1;
+            double r = Dpi.Of(bar) / k;
+            return Math.Abs(r - 1) < 0.001 ? 1 : r;
         }
 
         /// 그림 가운데가 있는 모니터(없으면 가장 가까운 모니터). 모니터 여럿·음수 좌표도 그대로 견준다.
@@ -1367,6 +1392,12 @@ namespace Bakkum
         internal static CapturePin ForTest(BitmapSource img, DateTime time, string title, Rect place, double scale)
         {
             return new CapturePin(img, time, title, place, scale, false);
+        }
+
+        /// 화면에 그려진 뒤의 상태로 만든다(띄우지 않는 시험에서)
+        internal void SettleForTest()
+        {
+            settled = true;
         }
 
         internal void FitForTest(Rect screen)

@@ -104,12 +104,20 @@ namespace Bakkum
             return At(real.X + real.Width / 2, real.Y + real.Height / 2);
         }
 
-        /// 떠 있는 창(또는 그 안의 것)에서 WPF 한 점이 몇 픽셀인지. 아직 뜨지 않았으면 주 화면 배율.
+        /// 떠 있는 창(또는 그 안의 것)에서 WPF 한 점이 몇 픽셀인지. 아직 만들지 않은 창이면 주 화면 배율.
+        /// 손잡이만 만들고 아직 띄우지 않은 창(EnsureHandle, Put)은 WPF가 창을 그림 뿌리에 걸기 전이라 PresentationSource.FromVisual이 null을 준다.
+        /// 그때 주 화면 배율로 답하면 배율이 다른 모니터에 놓인 창을 틀리게 보므로(2026-12-08: 캡처 고르기 창이 80%로 줄어들 뻔했다), 손잡이로 찾는다.
         public static double Of(Visual v)
         {
             try
             {
                 var src = v == null ? null : PresentationSource.FromVisual(v);
+                if (src == null)
+                {
+                    var win = v as Window;
+                    IntPtr h = win == null ? IntPtr.Zero : new WindowInteropHelper(win).Handle;
+                    if (h != IntPtr.Zero) src = HwndSource.FromHwnd(h);
+                }
                 if (src != null && src.CompositionTarget != null)
                 {
                     double k = src.CompositionTarget.TransformToDevice.M11;
@@ -183,9 +191,12 @@ namespace Bakkum
             Place(h, Px(left * scale), Px(top * scale), cx, cy);
             // 숨은 창은 띄우는 순간에야 그 모니터의 배율을 받는 일이 있을 수 있다. 그러면 WPF가 창 크기를 배율 비만큼 다시 잡아
             // 방금 맞춘 픽셀 크기가 틀어진다. 처음 그려지기 전에 그 배율로 바뀌면 픽셀 크기를 되돌린다(그 뒤에 모니터를 옮기는 것은 WPF에 맡긴다).
-            DpiChangedEventHandler fix = null;
+            // 띄우기 전의 창은 Window.DpiChanged가 오지 않으므로(그림 뿌리에 걸리기 전) 손잡이 쪽(HwndSource)의 알림을 듣는다.
+            HwndSource source = HwndSource.FromHwnd(h);
+            if (source == null) return;
+            HwndDpiChangedEventHandler fix = null;
             EventHandler done = null;
-            fix = delegate (object s, DpiChangedEventArgs e)
+            fix = delegate (object s, HwndDpiChangedEventArgs e)
             {
                 if (Math.Abs(e.NewDpi.DpiScaleX - scale) > 0.001) return;
                 w.Dispatcher.BeginInvoke(new Action(delegate
@@ -196,10 +207,10 @@ namespace Bakkum
             };
             done = delegate
             {
-                w.DpiChanged -= fix;
+                source.DpiChanged -= fix;
                 w.ContentRendered -= done;
             };
-            w.DpiChanged += fix;
+            source.DpiChanged += fix;
             w.ContentRendered += done;
         }
 

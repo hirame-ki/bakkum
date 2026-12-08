@@ -825,8 +825,9 @@ namespace Bakkum
                 h = new WindowInteropHelper(w).EnsureHandle();
                 Bakkum.Dpi.Place(h, sc.Real.X, sc.Real.Y, sc.Real.Width, sc.Real.Height);
                 // 이 창은 늘 이 모니터를 가득 덮는다. 창의 배율이 나중에 바뀌면(숨은 창이 띄우는 순간에야 그 모니터의 배율을 받는 경우)
-                // WPF가 창 크기를 다시 잡으므로, 자리와 내용 맞춤을 다시 잡는다.
-                w.DpiChanged += delegate
+                // WPF가 창 크기를 다시 잡으므로, 자리와 내용 맞춤을 다시 잡는다. 띄우기 전에는 Window.DpiChanged가 오지 않아 손잡이 쪽 알림을 듣는다.
+                var heard = HwndSource.FromHwnd(h);
+                if (heard != null) heard.DpiChanged += delegate
                 {
                     w.Dispatcher.BeginInvoke(new Action(delegate
                     {

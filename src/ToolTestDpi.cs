@@ -11,6 +11,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Box = System.Drawing.Rectangle;
 
 namespace Bakkum
@@ -41,6 +42,31 @@ namespace Bakkum
                 Width = width,
                 Height = height
             };
+        }
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern IntPtr DpiSend(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+
+        /// 창이 배율이 다른 모니터로 옮겨 갔을 때 윈도우가 보내는 알림(WM_DPICHANGED)을 흉내 낸다: 새 배율과, 윈도우가 권하는 자리·크기(픽셀).
+        /// 모니터가 하나뿐이어도 WPF와 바꿈이 그 알림에 어떻게 움직이는지 볼 수 있다(진짜 모니터에서 그려지는 모습은 못 본다).
+        static void DpiTell(Window w, double scale, Box suggested)
+        {
+            var r = new DpiEdges { Left = suggested.Left, Top = suggested.Top, Right = suggested.Right, Bottom = suggested.Bottom };
+            IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(DpiEdges)));
+            try
+            {
+                Marshal.StructureToPtr(r, p, false);
+                int d = (int)Math.Round(96 * scale);
+                DpiSend(new WindowInteropHelper(w).Handle, 0x02E0, new IntPtr(d | (d << 16)), p);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(p);
+            }
+        }
+
+        static Box DpiGrown(Box b, double ratio)
+        {
+            return new Box(b.X, b.Y, (int)Math.Round(b.Width * ratio), (int)Math.Round(b.Height * ratio));
         }
 
         static string DpiNum(double v)
@@ -104,7 +130,7 @@ namespace Bakkum
             // 창을 픽셀 자리에 놓기. 창은 띄우지 않는다.
             bool always = Dpi.PutAlwaysForTest;
             Dpi.PutAlwaysForTest = true;
-            Window w1 = null, w2 = null, w3 = null;
+            Window w1 = null, w2 = null, w3 = null, w5 = null, w6 = null, w7 = null, pinA = null, pinB = null;
             try
             {
                 double m = primary == null ? sys : primary.Scale;
@@ -136,6 +162,54 @@ namespace Bakkum
                 Dpi.SetPlace(w4, 77, 66, f);
                 Check("SetPlace: 아직 만들지 않은 창은 자리만 적어 둔다", PresentationSource.FromVisual(w4) == null && w4.Left == 77 && w4.Top == 66, "");
                 w4.Close();
+
+                // 배율이 다른 모니터로 옮겨 갔다는 윈도우의 알림을 흉내 낸다
+                // ④ 보통 창: WPF가 새 배율로 그리고 권한 크기로 바꾼다(흉내가 진짜 알림처럼 먹는지 보는 기준)
+                w5 = DpiPlainWindow(ox / m + 60, oy / m + 60, 240, 160);
+                new WindowInteropHelper(w5).EnsureHandle();
+                Box s5 = DpiGrown(DpiRectOf(w5), f / m);
+                DpiTell(w5, f, s5);
+                PumpUi(60);
+                Check("배율 바뀜 알림(흉내): 보통 창은 새 배율로 그리고 권한 크기가 된다", Math.Abs(Dpi.Of(w5) - f) < 0.001 && DpiRectOf(w5) == s5, DpiNum(Dpi.Of(w5)) + " · " + DpiRectOf(w5) + " (바라는 값 " + s5 + ")");
+
+                // ⑤ Put으로 놓은 창이 띄우기 전에 그 모니터의 배율을 뒤늦게 받으면: WPF가 키운 크기를 맞춰 둔 픽셀 크기로 되돌린다
+                w6 = DpiPlainWindow(ox / f + 200, oy / f + 150, 320, 180);
+                Dpi.Put(w6, f);
+                Box want6 = DpiRectOf(w6);
+                DpiTell(w6, f, DpiGrown(want6, f / m));
+                PumpUi(80);
+                Check("Put: 띄우기 전에 그 모니터의 배율을 뒤늦게 받아도 맞춰 둔 픽셀 크기 그대로다", Math.Abs(Dpi.Of(w6) - f) < 0.001 && DpiRectOf(w6) == want6 && Math.Abs(w6.Width - 320) < 0.51 / f, DpiNum(Dpi.Of(w6)) + " · " + DpiRectOf(w6) + " (바라는 값 " + want6 + ") · 창에 적힌 너비 " + DpiNum(w6.Width));
+
+                // ⑥ 고정한 그림: 자리 잡은 뒤에는 배율 바뀜을 받지 않는다(그림 1픽셀 = 화면 1픽셀을 지킨다). 자리 잡기 전에는 받는다.
+                var dots = BitmapSource.Create(200, 120, 96, 96, PixelFormats.Bgra32, null, new byte[200 * 120 * 4], 800);
+                dots.Freeze();
+                pinA = CapturePin.ForTest(dots, DateTime.Now, "배율 시험", new Rect(ox / m + 240, oy / m + 200, 200 / m, 120 / m), m);
+                new WindowInteropHelper(pinA).EnsureHandle();
+                Box a0 = DpiRectOf(pinA);
+                ((CapturePin)pinA).SettleForTest();
+                DpiTell(pinA, f, DpiGrown(a0, f / m));
+                PumpUi(60);
+                Rect picA = ((CapturePin)pinA).ImageRectForTest;
+                Check("고정한 그림: 다른 배율의 모니터로 옮겨도 창의 픽셀 크기와 그리는 배율이 그대로다", DpiRectOf(pinA) == a0 && Math.Abs(Dpi.Of(pinA) - m) < 0.001, DpiNum(Dpi.Of(pinA)) + " · " + DpiRectOf(pinA) + " (처음 " + a0 + ")");
+                Check("고정한 그림: 옮긴 뒤에도 그림 1픽셀이 화면 1픽셀이다", Math.Abs(picA.Width * Dpi.Of(pinA) - 200) < 0.01 && Math.Abs(picA.Height * Dpi.Of(pinA) - 120) < 0.01, DpiNum(picA.Width * Dpi.Of(pinA)) + "×" + DpiNum(picA.Height * Dpi.Of(pinA)) + " 픽셀 (그림 200×120)");
+                pinB = CapturePin.ForTest(dots, DateTime.Now, "배율 시험", new Rect(ox / m + 240, oy / m + 200, 200 / m, 120 / m), m);
+                new WindowInteropHelper(pinB).EnsureHandle();
+                DpiTell(pinB, f, DpiGrown(DpiRectOf(pinB), f / m));
+                PumpUi(60);
+                Check("고정한 그림: 자리 잡기 전의 배율 바뀜은 받는다(띄울 모니터의 배율을 받는 길)", Math.Abs(Dpi.Of(pinB) - f) < 0.001, DpiNum(Dpi.Of(pinB)));
+
+                // ⑦ 모니터를 가득 덮는 창(캡처 고르기 창): 창이 실제로 그리는 배율에 맞춰 내용을 맞추고, 그 모니터의 배율을 받으면 맞춤을 푼다
+                var area = new Box(ox + 40, oy + 40, 400, 300);
+                var made = new CaptureScreen { Real = area, Dip = Dpi.ToDip(area, f) };
+                var layer = new System.Windows.Controls.Grid { Width = made.Dip.Width, Height = made.Dip.Height };
+                w7 = DpiPlainWindow(made.Dip.X, made.Dip.Y, made.Dip.Width, made.Dip.Height);
+                w7.Content = layer;
+                bool fitted = SharpWindow.Fill(w7, layer, made);
+                double k7 = layer.LayoutTransform.Value.M11;
+                Check("가득 덮는 창: 띄우기 전에도 창이 실제로 그리는 배율을 읽어 내용을 맞춘다", DpiRectOf(w7) == area && fitted && Math.Abs(k7 - f / m) < 0.002, DpiRectOf(w7) + " · 맞춤 " + DpiNum(k7) + " (바라는 값 " + DpiNum(f / m) + ")");
+                DpiTell(w7, f, DpiGrown(area, f / m));
+                PumpUi(80);
+                Check("가득 덮는 창: 그 모니터의 배율을 받으면 맞춤을 풀고 픽셀 자리를 지킨다", DpiRectOf(w7) == area && Math.Abs(Dpi.Of(w7) - f) < 0.001 && Math.Abs(layer.LayoutTransform.Value.M11 - 1) < 0.002, DpiRectOf(w7) + " · 배율 " + DpiNum(Dpi.Of(w7)) + " · 맞춤 " + DpiNum(layer.LayoutTransform.Value.M11));
 
                 // 모든 모니터를 아우른 네모: 묻는 창의 배율로
                 var vs = System.Windows.Forms.SystemInformation.VirtualScreen;
@@ -170,6 +244,11 @@ namespace Bakkum
                 if (w1 != null) w1.Close();
                 if (w2 != null) w2.Close();
                 if (w3 != null) w3.Close();
+                if (w5 != null) w5.Close();
+                if (w6 != null) w6.Close();
+                if (w7 != null) w7.Close();
+                if (pinA != null) pinA.Close();
+                if (pinB != null) pinB.Close();
             }
         }
 
