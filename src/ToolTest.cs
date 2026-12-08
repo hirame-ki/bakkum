@@ -76,6 +76,8 @@ namespace Bakkum
                 if (what == "look") LookTests();
                 // 화면 캡처: 고르기 계산·가짜 화면·단축키·표시·캡처 목록·결과 창(진짜 화면은 크기만 재고 남기지 않는다). 창 그림을 시험 폴더에 남긴다.
                 if (what == "capture") CaptureTests();
+                // 화면 배율(모니터별 배율): 배율 셈과 창을 픽셀 자리에 놓는 일(창은 띄우지 않는다). capture 묶음도 같이 돌린다.
+                if (what == "dpi") DpiChecks();
                 // 스크롤 캡처를 진짜 휠 입력으로 끝까지: 마우스 포인터를 몇 초 시험 창으로 가져가므로 기본 묶음에 넣지 않았다(PC를 쓰지 않을 때 돌린다)
                 if (what == "capturewheel") CaptureWheelTests();
                 // 스크롤 캡처의 계산만(창·진짜 화면·브라우저 없이 지어낸 쪽으로): 이어 붙인 그림이 쪽과 픽셀까지 같은지

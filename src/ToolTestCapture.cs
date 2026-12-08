@@ -77,6 +77,7 @@ namespace Bakkum
                 CapOverlayOnScreenChecks();
                 CapSharpMonitorChecks();
                 CapSharpZoomChecks();
+                DpiChecks();
                 CapScrollOnScreenChecks();
                 CapPinOnScreenChecks();
                 CapScrollBrowserChecks();
@@ -1864,8 +1865,8 @@ namespace Bakkum
                     if (other.Device == screen.Device) continue;
                     var over = ses.Overlays.First(x => x.Screen == other);
                     bool need = SharpWindow.Needed(other);
-                    if (need) Check("배율이 주 화면과 다른 모니터에서는 고르기 창이 모니터별 배율 창으로 뜬다", over.SharpForTest, "주 화면 " + Math.Round(MenuWindow.DpiScale() * 100) + "% · 이 모니터 " + Math.Round(other.Scale * 100) + "%");
-                    else Check("배율이 같은 모니터의 고르기 창은 그대로다", !over.SharpForTest, "");
+                    if (need) Check("배율이 주 화면과 다른 모니터에서는 고르기 창이 모니터별 배율 창으로 뜬다", DpiSharpOrNative(over, other, over.SharpForTest), "주 화면 " + Math.Round(MenuWindow.DpiScale() * 100) + "% · 이 모니터 " + Math.Round(other.Scale * 100) + "%");
+                    else Check("배율이 같은 모니터의 고르기 창은 그대로다(내용에 배율 맞춤을 걸지 않는다)", !over.SharpForTest, "");
                     Box q = other.Real;
                     byte[] was = other.Pixels, now = shown.Screens.First(x => x.Device == other.Device).Pixels;
                     int ow = Math.Min(240, q.Width / 6), oh = Math.Min(160, q.Height / 6);
@@ -1976,7 +1977,9 @@ namespace Bakkum
                     tb.RaiseEvent(opening);
                     if (ToolTipService.GetPlacement(tb) == System.Windows.Controls.Primitives.PlacementMode.Absolute && Math.Abs(ToolTipService.GetHorizontalOffset(tb) - (real.Dip.X + cur.X)) < 40 && Math.Abs(ToolTipService.GetVerticalOffset(tb) - (real.Dip.Y + cur.Y + 22)) < 40) placedN++;
                 }
-                Check("배율이 다른 모니터: 막대 단추의 설명 풍선은 마우스 아래 자리를 직접 받는다", tipped.Count > 0 && placedN == tipped.Count, placedN + "/" + tipped.Count + "개");
+                // 프로그램이 모니터별 배율로 돌면 WPF가 풍선을 그 모니터에서 맞게 놓으므로 자리를 따로 주지 않는다
+                if (!ses.Overlays[0].SharpForTest && DpiMode.PerMonitor) Check("배율이 다른 모니터: 고르기 창을 WPF가 그 모니터의 배율로 직접 그린다(풍선 자리도 WPF가 정한다)", DpiSharpOrNative(ses.Overlays[0], real, false) && placedN == 0, "창 배율 " + Math.Round(Dpi.Of(ses.Overlays[0]) * 100) + "% · 모니터 " + Math.Round(real.Scale * 100) + "%");
+                else Check("배율이 다른 모니터: 막대 단추의 설명 풍선은 마우스 아래 자리를 직접 받는다", tipped.Count > 0 && placedN == tipped.Count, placedN + "/" + tipped.Count + "개");
                 var shot = CaptureDesk.GrabFrame(r);
                 ses.Cancel();
                 ses = null;
@@ -2100,7 +2103,7 @@ namespace Bakkum
                 z = CaptureZoom.ForTest(sc, mid, "draw", 2, false);
                 z.OpenQuietlyForTest();
                 PumpUi(600);
-                Check(tag + "화면 확대·그리기 창이 모니터별 배율 창으로 뜬다", z.SharpForTest, where);
+                Check(tag + "화면 확대·그리기 창이 모니터별 배율 창으로 뜬다", DpiSharpOrNative(z, sc, z.SharpForTest), where);
                 var shot = CaptureDesk.GrabFrame(r);
                 // 안내 카드(아래쪽)를 피해 위쪽 70%를 통째로 견준다
                 long all1;

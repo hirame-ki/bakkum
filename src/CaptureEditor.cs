@@ -107,7 +107,9 @@ namespace Bakkum
         bool textNew;
 
         // ── 확대 ──
-        readonly double dpi;
+        /// 이 창이 있는 모니터의 배율(창 좌표 한 점이 몇 픽셀인지). 그림 1픽셀을 화면 1픽셀로 보여 주는 데 쓴다.
+        /// 처음에는 창을 띄울(마우스가 있는) 모니터의 값이고, 창이 배율이 다른 모니터로 옮겨 가면 바뀐다.
+        double dpi;
         double zoom = 1;
         bool fitMode = true;
 
@@ -136,7 +138,7 @@ namespace Bakkum
 
         CaptureEditor(CaptureResult r, bool copied)
         {
-            dpi = MenuWindow.DpiScale();
+            dpi = Dpi.At(MenuWindow.CursorPx());
             tool = lastTool;
             EnsurePrefs();
             Title = "캡처 결과 · " + AppInfo.Name;
@@ -167,6 +169,8 @@ namespace Bakkum
             };
             Loaded += delegate
             {
+                // 창이 실제로 뜬 모니터의 배율로 맞춘다(띄울 때 어림한 값과 다를 수 있다)
+                dpi = Dpi.Of(this);
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     Fit();
@@ -176,6 +180,21 @@ namespace Bakkum
             windows.Add(this);
             Load(r, copied);
             Place();
+            DpiChanged += delegate (object s, DpiChangedEventArgs e)
+            {
+                // 배율이 다른 모니터로 옮겨 갔다: 100%가 다시 '그림 1픽셀 = 화면 1픽셀'이 되게 맞춘다
+                if (e.NewDpi.DpiScaleX <= 0 || Math.Abs(e.NewDpi.DpiScaleX - dpi) < 0.001) return;
+                dpi = e.NewDpi.DpiScaleX;
+                if (fitMode) zoom = FitZoom();
+                ApplyZoom();
+            };
+        }
+
+        /// 창을 띄운다(자리는 Place가 정해 둔, 마우스가 있는 모니터)
+        void Open()
+        {
+            Dpi.Put(this, dpi);
+            Show();
         }
 
         /// 찍은 그림을 결과 창에 담는다. 손대지 않은 결과 창이 있으면 그 창을 다시 쓴다(창이 쌓이지 않게).
@@ -202,7 +221,7 @@ namespace Bakkum
                 return target;
             }
             var w = new CaptureEditor(r, copied);
-            w.Show();
+            w.Open();
             if (from != null && windows.Contains(from) && !from.IsVisible)
             {
                 from.ShowActivated = false;
@@ -476,7 +495,9 @@ namespace Bakkum
         /// 창 크기·자리: 그림이 100%로 다 보이게(작업 영역의 94%까지), 마우스가 있는 모니터 가운데
         void Place()
         {
-            Rect wa = WorkAreaAtCursor();
+            double there;
+            Rect wa = WorkAreaAtCursor(out there);
+            dpi = there;
             // 도구 열두 칸 + 더 보기가 한 줄에 들어가는 너비(2026-12-01: 820에서는 [자르기]만 둘째 줄로 내려갔다)
             MinWidth = Math.Min(860, wa.Width);
             MinHeight = Math.Min(560, wa.Height);
@@ -488,17 +509,17 @@ namespace Bakkum
             Top = wa.Y + (wa.Height - Height) / 2;
         }
 
-        static Rect WorkAreaAtCursor()
+        /// 마우스가 있는 모니터의 작업 영역(그 모니터의 창 좌표)과 그 모니터의 배율
+        static Rect WorkAreaAtCursor(out double scale)
         {
             try
             {
-                var s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Control.MousePosition).WorkingArea;
-                double k = MenuWindow.DpiScale();
-                return new Rect(s.Left / k, s.Top / k, s.Width / k, s.Height / k);
+                return Dpi.WorkAreaAt(MenuWindow.CursorPx(), out scale);
             }
             catch
             {
-                return SystemParameters.WorkArea;
+                scale = MenuWindow.DpiScale();
+                return Dpi.PrimaryWorkArea;
             }
         }
 
@@ -3060,7 +3081,7 @@ namespace Bakkum
             else
             {
                 w = new CaptureEditor(r, false);
-                w.Show();
+                w.Open();
                 w.Activate();
             }
             w.SetStatus(doneText, false);

@@ -78,12 +78,20 @@ namespace Bakkum
             }
         }
 
-        /// 마우스가 있는 모니터의 범위(WPF 창 좌표)
+        /// 마우스가 있는 모니터의 범위(그 모니터의 WPF 창 좌표)
         public static System.Windows.Rect MonitorDip()
         {
-            var b = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Control.MousePosition).Bounds;
-            double s = MenuWindow.DpiScale();
-            return new System.Windows.Rect(b.Left / s, b.Top / s, b.Width / s, b.Height / s);
+            double scale;
+            return MonitorDip(out scale);
+        }
+
+        /// 마우스가 있는 모니터의 범위(그 모니터의 WPF 창 좌표)와 그 모니터의 배율(창 좌표 한 점이 몇 픽셀인지)
+        public static System.Windows.Rect MonitorDip(out double scale)
+        {
+            var at = System.Windows.Forms.Control.MousePosition;
+            var b = System.Windows.Forms.Screen.FromPoint(at).Bounds;
+            scale = Dpi.At(b);
+            return new System.Windows.Rect(b.Left / scale, b.Top / scale, b.Width / scale, b.Height / scale);
         }
 
         public static int MonitorCount

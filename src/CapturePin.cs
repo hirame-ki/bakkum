@@ -118,6 +118,7 @@ namespace Bakkum
             double w = r.Image.PixelWidth / scale, h = r.Image.PixelHeight / scale;
             var pin = new CapturePin(r.Image, r.Time, r.Title, new Rect(at.X, at.Y, w, h), scale, false);
             pin.FitInto(screen);
+            Dpi.Put(pin, scale);
             pin.Show();
             return pin;
         }
@@ -132,6 +133,7 @@ namespace Bakkum
             double w = img.PixelWidth / scale, h = img.PixelHeight / scale;
             var pin = new CapturePin(img, time, title, new Rect(screen.X + (screen.Width - w) / 2, screen.Y + (screen.Height - h) / 2, w, h), scale, false);
             pin.FitInto(screen);
+            Dpi.Put(pin, scale);
             pin.Show();
             return pin;
         }
@@ -495,11 +497,12 @@ namespace Bakkum
             return Math.Min(1, Most());
         }
 
-        static Rect WholeScreen()
+        /// 모든 모니터를 아우른 네모(이 창의 좌표: 창이 있는 모니터의 배율로 나눈 픽셀)
+        Rect WholeScreen()
         {
             Rect? t = ScreenForTest;
             if (t != null) return t.Value;
-            return new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+            return Dpi.VirtualScreen(Dpi.Of(this));
         }
 
         /// 그림이 화면(모든 모니터를 아우른 네모)에 KeepIn만큼은 걸쳐 있는지
@@ -806,7 +809,7 @@ namespace Bakkum
             return new CaptureResult
             {
                 Image = image,
-                Region = new Box((int)Math.Round((Left + Pad) * scale), (int)Math.Round((Top + Pad) * scale), image.PixelWidth, image.PixelHeight),
+                Region = new Box((int)Math.Round((Left + Pad) * Dpi.Of(this)), (int)Math.Round((Top + Pad) * Dpi.Of(this)), image.PixelWidth, image.PixelHeight),
                 Title = title,
                 Time = time,
                 Mode = "pin",
@@ -1305,11 +1308,14 @@ namespace Bakkum
             barCard.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Size want = barCard.DesiredSize;
             Rect pic = ImageRectForTest;
+            // 모니터들을 이 창의 좌표(이 창 배율로 나눈 픽셀)로 본다. 모니터마다 제 배율로 나눈 값(sc.Dip)은 서로 겹칠 수 있어 견줄 수 없다.
+            double k = Dpi.Of(this);
             var screens = new List<Rect>();
             try
             {
                 if (ScreenForTest != null) screens.Add(ScreenForTest.Value);
-                else foreach (var sc in CaptureDesk.Layout()) screens.Add(sc.Dip);
+                else if (!DpiMode.PerMonitor) foreach (var sc in CaptureDesk.Layout()) screens.Add(sc.Dip);
+                else foreach (var sc in CaptureDesk.Layout()) screens.Add(Dpi.ToDip(sc.Real, k));
             }
             catch (Exception ex)
             {
@@ -1317,8 +1323,7 @@ namespace Bakkum
             }
             if (screens.Count == 0) screens.Add(WholeScreen());
             Rect at = BarPlace(new Rect(pic.X - Edge, pic.Y - Edge, pic.Width + Edge * 2, pic.Height + Edge * 2), want, ScreenFor(pic, screens), BarShade);
-            bar.Left = at.X;
-            bar.Top = at.Y;
+            Dpi.SetPlace(bar, at.X, at.Y, k);
         }
 
         /// 그림 가운데가 있는 모니터(없으면 가장 가까운 모니터). 모니터 여럿·음수 좌표도 그대로 견준다.

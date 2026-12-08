@@ -60,8 +60,8 @@ namespace Bakkum
         [DllImport("kernel32.dll")]
         static extern bool TerminateProcess(IntPtr process, uint code);
 
-        [STAThread]
-        public static int Main(string[] args)
+        /// Program.Main이 화면 배율 방식을 정한 뒤에 부른다
+        internal static int Begin(string[] args)
         {
             int code = Start(args);
             // 일을 모두 마친 뒤에는 바로 끝낸다. 윈도우 PDF 엔진을 쓴 프로세스는 끝내는 정리 단계에서

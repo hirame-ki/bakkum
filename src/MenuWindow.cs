@@ -66,6 +66,8 @@ namespace Bakkum
         readonly string shape;
         readonly Point cursorDip;
         readonly Rect work;
+        /// 메뉴가 뜨는 모니터의 배율(창 좌표 한 점이 몇 픽셀인지). cursorDip·work는 이 배율로 나눈 값이다.
+        readonly double monitorScale;
         bool dragMode;
         readonly bool animate;
         List<string> files;
@@ -123,6 +125,7 @@ namespace Bakkum
             if (Current != null) Current.CloseNow();
             var w = new MenuWindow(px, dragMode, files, AppSettings.Current.MenuShape, true);
             Current = w;
+            Dpi.Put(w, w.monitorScale);
             w.Show();
         }
 
@@ -194,7 +197,8 @@ namespace Bakkum
             this.files = files ?? new List<string>();
             this.animate = animate;
             shape = shapeName;
-            double s = DpiScale();
+            double s = Dpi.At(px);
+            monitorScale = s;
             cursorDip = new Point(px.X / s, px.Y / s);
             var wa = System.Windows.Forms.Screen.FromPoint(px).WorkingArea;
             work = new Rect(wa.Left / s, wa.Top / s, wa.Width / s, wa.Height / s);
@@ -1432,7 +1436,7 @@ namespace Bakkum
             else if (!dialogOpen && down)
             {
                 var px = CursorPx();
-                double s = DpiScale();
+                double s = Dpi.Of(this);
                 double x = px.X / s, y = px.Y / s;
                 if (x < Left || y < Top || x > Left + ActualWidth || y > Top + ActualHeight) CloseNow();
             }

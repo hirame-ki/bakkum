@@ -58,6 +58,9 @@
 #   a fake registry, then, with Hancom Office, blocks the usual way on purpose and starts Hangul, Hancell and
 #   Hanshow through the registry, the known class ID and 32-bit activation; writes nothing to the registry).
 # - Suites run one after another, never at the same time (video suites are heavy on the GPU).
+# - Each suite process turns on per-monitor DPI before anything else, the same way Bakkum's own Main does
+#   (Bakkum.DpiMode.Enable), so windows are placed and drawn as in the real program. -SystemDpi skips that and
+#   runs the suites the old way (one scale for the whole program), which is what Bakkum falls back to on old Windows.
 # - The full output of each suite is saved as <Dir>\result_<suite>.txt (UTF-8).
 param(
     [string[]]$Suites = @("video,record,proxyquick,phone,update,look,web,capture,draw,say,photocut"),
@@ -65,7 +68,8 @@ param(
     [string]$Exe = "",
     [string]$Inner = "",
     [string]$Data = "",
-    [int]$Port = 0
+    [int]$Port = 0,
+    [switch]$SystemDpi
 )
 $root = Split-Path -Parent $PSScriptRoot
 if ($Exe -eq "") { $Exe = Join-Path $root "build\Bakkum.exe" }
@@ -78,6 +82,12 @@ if ($Inner -ne "") {
     Set-Location $root
     [Environment]::CurrentDirectory = $root
     $asm = [Reflection.Assembly]::LoadFrom($Exe)
+    # Before WPF is loaded: the same first step as Bakkum's Main.
+    $perMonitor = $false
+    if (-not $SystemDpi) {
+        $perMonitor = $asm.GetType('Bakkum.DpiMode').GetMethod('Enable', [Reflection.BindingFlags]'Static,Public,NonPublic').Invoke($null, @())
+    }
+    Write-Output ('dpi mode: ' + $(if ($perMonitor) { 'per-monitor' } else { 'system (one scale)' }))
     $mgr = New-Object System.AppDomainManager
     [System.AppDomainManager].GetField('m_entryAssembly', [Reflection.BindingFlags]'Instance,NonPublic').SetValue($mgr, $asm)
     [AppDomain].GetField('_domainManager', [Reflection.BindingFlags]'Instance,NonPublic').SetValue([AppDomain]::CurrentDomain, $mgr)
@@ -160,7 +170,9 @@ try {
         $out = Join-Path $Dir ("result_" + $suite + ".txt")
         $sw = [Diagnostics.Stopwatch]::StartNew()
         try {
-            powershell -STA -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Inner $suite -Dir $Dir -Exe $Exe -Data $data -Port $netPort 2>$null | Out-File $out -Encoding utf8
+            $more = @()
+            if ($SystemDpi) { $more = @('-SystemDpi') }
+            powershell -STA -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Inner $suite -Dir $Dir -Exe $Exe -Data $data -Port $netPort @more 2>$null | Out-File $out -Encoding utf8
         }
         finally {
             if ($server -ne $null) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }

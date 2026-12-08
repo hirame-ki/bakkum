@@ -826,7 +826,7 @@ namespace Bakkum
             Title = "캡처 목록 · " + AppInfo.Name;
             Theme.Polish(this);
             try { Icon = App.WindowIcon; } catch { }
-            Rect wa = SystemParameters.WorkArea;
+            Rect wa = Dpi.PrimaryWorkArea;
             MinWidth = Math.Min(560, wa.Width);
             MinHeight = Math.Min(420, wa.Height);
             Width = Math.Max(MinWidth, Math.Min(wa.Width * 0.92, TileW * 4 + 16 * 3 + 80));
