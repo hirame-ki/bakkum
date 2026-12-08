@@ -1560,7 +1560,7 @@ namespace Bakkum
             if (c.Kind == "freeze") return r.At(c.FreezeAt, out ft);
             if (c.Reverse) return Reverse(r, c, source);
             var px = r.At(source, out ft);
-            if (px != null && c.Smooth && c.Speed < 0.95)
+            if (px != null && c.Smooth && c.RateAt(source) < 0.95)
             {
                 // 느린 화면을 부드럽게: 지금 장과 다음 장을 시간 비율대로 섞는다
                 double t0 = ft;

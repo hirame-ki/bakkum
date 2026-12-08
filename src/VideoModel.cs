@@ -55,6 +55,118 @@ namespace Bakkum
         }
     }
 
+    /// 속도 곡선: 조각 안에서 빠르기가 바뀌는 모양. 원본의 한 구간(VClip.CurveA~CurveB)에 걸어 두고,
+    /// 그 구간의 자리 p(0 = 구간 처음, 1 = 구간 끝)마다 빠르기에 곱할 값 m(p)를 준다. 구간 밖은 끝 값이 이어진다.
+    /// 시간 셈은 G(p) = ∫ dp / m 하나로 한다(영상·소리·타임라인이 모두 이것을 쓴다): 원본의 p0~p1을 보여 주는 시간 = 구간 길이 ÷ 빠르기 × (G(p1) − G(p0)).
+    public static class VCurve
+    {
+        public static readonly string[] Ids = { "up", "down", "slowmid", "fastmid", "wave" };
+        public static readonly string[] Names = { "점점 빠르게", "점점 느리게", "가운데 느리게", "가운데 빠르게", "빨랐다 느렸다" };
+        const int Steps = 512;
+
+        sealed class Shape
+        {
+            public double[] P, M;
+            /// G를 Steps칸으로 나눠 미리 셈한 값(칸 사이는 곧게 잇는다. G와 Inv가 같은 표를 써서 서로 정확히 거꾸로다)
+            public double[] G;
+        }
+
+        static readonly Dictionary<string, Shape> Shapes = Build();
+
+        static Dictionary<string, Shape> Build()
+        {
+            var d = new Dictionary<string, Shape>();
+            d["up"] = Make(new[] { 0.0, 1.0 }, new[] { 0.5, 2.5 });
+            d["down"] = Make(new[] { 0.0, 1.0 }, new[] { 2.5, 0.5 });
+            d["slowmid"] = Make(new[] { 0.0, 0.3, 0.5, 0.7, 1.0 }, new[] { 2.0, 2.0, 0.4, 2.0, 2.0 });
+            d["fastmid"] = Make(new[] { 0.0, 0.3, 0.5, 0.7, 1.0 }, new[] { 0.6, 0.6, 3.0, 0.6, 0.6 });
+            d["wave"] = Make(new[] { 0.0, 0.25, 0.5, 0.75, 1.0 }, new[] { 2.0, 0.5, 2.0, 0.5, 2.0 });
+            return d;
+        }
+
+        static Shape Make(double[] p, double[] m)
+        {
+            var s = new Shape { P = p, M = m, G = new double[Steps + 1] };
+            // 칸마다 가운데 값으로 더한다(곡선이 매끄러워 512칸이면 길이 오차가 0.01% 아래)
+            for (int i = 0; i < Steps; i++) s.G[i + 1] = s.G[i] + 1.0 / Steps / MulOf(s, (i + 0.5) / Steps);
+            return s;
+        }
+
+        /// 점 사이는 처음과 끝이 완만한 곡선으로 잇는다(빠르기가 뚝 끊겨 바뀌지 않게)
+        static double MulOf(Shape s, double p)
+        {
+            if (p <= s.P[0]) return s.M[0];
+            for (int i = 1; i < s.P.Length; i++)
+            {
+                if (p > s.P[i]) continue;
+                double k = (p - s.P[i - 1]) / (s.P[i] - s.P[i - 1]);
+                k = k * k * (3 - 2 * k);
+                return s.M[i - 1] + (s.M[i] - s.M[i - 1]) * k;
+            }
+            return s.M[s.M.Length - 1];
+        }
+
+        public static bool Known(string id)
+        {
+            return id != null && Shapes.ContainsKey(id);
+        }
+
+        public static string NameOf(string id)
+        {
+            int i = Array.IndexOf(Ids, id);
+            return i < 0 ? "" : Names[i];
+        }
+
+        /// 자리 p에서 빠르기에 곱할 값
+        public static double Mul(string id, double p)
+        {
+            Shape s;
+            return id != null && Shapes.TryGetValue(id, out s) ? MulOf(s, p) : 1;
+        }
+
+        public static double G(string id, double p)
+        {
+            Shape s;
+            if (id == null || !Shapes.TryGetValue(id, out s)) return p;
+            if (p <= 0) return p / s.M[0];
+            if (p >= 1) return s.G[Steps] + (p - 1) / s.M[s.M.Length - 1];
+            double x = p * Steps;
+            int i = Math.Min(Steps - 1, (int)x);
+            return s.G[i] + (s.G[i + 1] - s.G[i]) * (x - i);
+        }
+
+        /// G의 거꾸로: G(p) = g인 p
+        public static double Inv(string id, double g)
+        {
+            Shape s;
+            if (id == null || !Shapes.TryGetValue(id, out s)) return g;
+            if (g <= 0) return g * s.M[0];
+            if (g >= s.G[Steps]) return 1 + (g - s.G[Steps]) * s.M[s.M.Length - 1];
+            int lo = 0, hi = Steps;
+            while (hi - lo > 1)
+            {
+                int mid = (lo + hi) / 2;
+                if (s.G[mid] <= g) lo = mid;
+                else hi = mid;
+            }
+            return (lo + (g - s.G[lo]) / (s.G[lo + 1] - s.G[lo])) / Steps;
+        }
+
+        /// 고른 곡선이 무엇을 하는지 한 줄로
+        public static string Help(string id)
+        {
+            switch (id)
+            {
+                case "up": return "점점 빠르게: 천천히 시작해서 끝으로 갈수록 빨라져요.";
+                case "down": return "점점 느리게: 빠르게 시작해서 끝으로 갈수록 느려져요.";
+                case "slowmid": return "가운데 느리게: 앞뒤는 빠르게 넘기고 가운데 장면만 느리게 보여 줘요. 실험·동작의 중요한 순간에 좋아요.";
+                case "fastmid": return "가운데 빠르게: 앞뒤는 천천히, 가운데는 빨리 넘겨요. 기다리는 장면을 줄일 때 좋아요.";
+                case "wave": return "빨랐다 느렸다: 빠르게와 느리게를 두 번 되풀이해요.";
+                default: return "곡선 없음: 조각 내내 같은 빠르기예요.";
+            }
+        }
+    }
+
     /// 본 영상 줄의 조각 하나
     public sealed class VClip
     {
@@ -74,6 +186,10 @@ namespace Bakkum
         /// 느리게 할 때 앞뒤 장면을 섞어 부드럽게
         public bool Smooth;
         public bool Reverse;
+        /// 속도 곡선(VCurve의 이름, 비면 없음)과 그것을 걸어 둔 원본 구간.
+        /// 조각을 나누거나 앞뒤를 다듬어도 구간은 그대로라서, 남은 부분의 빠르기는 바뀌지 않는다.
+        public string Curve = "";
+        public double CurveA, CurveB;
 
         // 소리
         public double Volume = 1;
@@ -117,8 +233,49 @@ namespace Bakkum
             get
             {
                 if (Kind != "video") return Math.Max(0.1, Dur);
+                if (HasCurve) return Math.Max(0.05, TimeBetween(In, Out));
                 return Math.Max(0.05, (Out - In) / Math.Max(0.05, Speed));
             }
+        }
+
+        public bool HasCurve
+        {
+            get { return Kind == "video" && !string.IsNullOrEmpty(Curve) && CurveB - CurveA > 0.05 && VCurve.Known(Curve); }
+        }
+
+        double CurveP(double source)
+        {
+            return (source - CurveA) / (CurveB - CurveA);
+        }
+
+        /// 원본의 s0에서 s1까지를 보여 주는 데 걸리는 시간(s1이 앞이면 음수). 조각 밖의 원본 시각도 셈한다.
+        public double TimeBetween(double s0, double s1)
+        {
+            if (!HasCurve) return (s1 - s0) / Math.Max(0.05, Speed);
+            return (CurveB - CurveA) / Math.Max(0.05, Speed) * (VCurve.G(Curve, CurveP(s1)) - VCurve.G(Curve, CurveP(s0)));
+        }
+
+        /// 조각 안에서 지난 시간 → 원본 시간. 조각 밖(음수, 길이보다 큰 값)도 이어서 셈한다(앞뒤를 끌어 늘릴 때).
+        public double SourceFree(double local)
+        {
+            if (!HasCurve) return Reverse ? Out - local * Speed : In + local * Speed;
+            double k = (CurveB - CurveA) / Math.Max(0.05, Speed);
+            double g = Reverse ? VCurve.G(Curve, CurveP(Out)) - local / k : VCurve.G(Curve, CurveP(In)) + local / k;
+            return CurveA + VCurve.Inv(Curve, g) * (CurveB - CurveA);
+        }
+
+        /// 원본 시각 source를 보여 줄 때의 빠르기(배)
+        public double RateAt(double source)
+        {
+            return HasCurve ? Math.Max(0.05, Speed) * VCurve.Mul(Curve, CurveP(source)) : Speed;
+        }
+
+        /// 속도 곡선을 건다(없애려면 빈 글). 지금 보이는 원본 구간 전체에 건다.
+        public void SetCurve(string id)
+        {
+            Curve = VCurve.Known(id) ? id : "";
+            CurveA = In;
+            CurveB = Out;
         }
 
         public bool HasColor
@@ -136,7 +293,7 @@ namespace Bakkum
         {
             if (Kind == "freeze") return FreezeAt;
             if (Kind != "video") return local;
-            double s = Reverse ? Out - local * Speed : In + local * Speed;
+            double s = HasCurve ? SourceFree(local) : Reverse ? Out - local * Speed : In + local * Speed;
             return Math.Max(In, Math.Min(Out, s));
         }
 
@@ -151,7 +308,8 @@ namespace Bakkum
                 return true;
             }
             if (source < In - 1e-6 || source > Out + 1e-6) return false;
-            local = Reverse ? (Out - source) / Speed : (source - In) / Speed;
+            if (HasCurve) local = Reverse ? TimeBetween(source, Out) : TimeBetween(In, source);
+            else local = Reverse ? (Out - source) / Speed : (source - In) / Speed;
             local = Math.Max(0, Math.Min(Length, local));
             return true;
         }

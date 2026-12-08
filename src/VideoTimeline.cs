@@ -727,6 +727,7 @@ namespace Bakkum
             string name = c.Kind == "photo" ? Path.GetFileName(c.Path) : c.Kind == "color" ? "색 화면" : c.Kind == "freeze" ? "멈춘 장면" : Path.GetFileName(c.Path);
             var tags = new List<string>();
             if (Math.Abs(c.Speed - 1) > 0.001) tags.Add(c.Speed.ToString("0.##", CultureInfo.InvariantCulture) + "배");
+            if (c.HasCurve) tags.Add(VCurve.NameOf(c.Curve));
             if (c.Reverse) tags.Add("거꾸로");
             if (c.Kind == "video" && (c.Bright != 0 || c.Contrast != 0 || c.Sat != 0 || c.Warm != 0 || c.Sharp != 0 || !string.IsNullOrEmpty(c.Filter))) tags.Add("색");
             if (c.Redacts.Count > 0) tags.Add("가림 " + c.Redacts.Count(x => !x.Off));
@@ -1336,7 +1337,7 @@ namespace Bakkum
                 double edge = Snap(a + (t - downT), c.Id, out line);
                 d = edge - a;
                 double maxCut = len - 0.1, maxGrow;
-                if (c.Kind == "video") maxGrow = (c.Reverse ? SourceSeconds(c.Path) - c.Out : c.In) / Math.Max(0.05, c.Speed);
+                if (c.Kind == "video") maxGrow = c.Reverse ? c.TimeBetween(c.Out, SourceSeconds(c.Path)) : c.TimeBetween(0, c.In);
                 else maxGrow = 600;
                 d = Math.Max(-maxGrow, Math.Min(maxCut, d));
                 snapLine = Math.Abs(a + d - line) < 1e-6 ? line : -1;
@@ -1349,7 +1350,7 @@ namespace Bakkum
                 double edge = Snap(b + (t - downT), c.Id, out line);
                 d = edge - b;
                 double maxCut = len - 0.1, maxGrow;
-                if (c.Kind == "video") maxGrow = (c.Reverse ? c.In : SourceSeconds(c.Path) - c.Out) / Math.Max(0.05, c.Speed);
+                if (c.Kind == "video") maxGrow = c.Reverse ? c.TimeBetween(0, c.In) : c.TimeBetween(c.Out, SourceSeconds(c.Path));
                 else maxGrow = 600;
                 d = Math.Max(-maxCut, Math.Min(maxGrow, d));
                 snapLine = Math.Abs(b + d - line) < 1e-6 ? line : -1;
@@ -1367,7 +1368,17 @@ namespace Bakkum
             if (Math.Abs(d) < 0.01) return;
             if (Begin != null) Begin(true);
             double sp = Math.Max(0.05, c.Speed);
-            if (mode == DragMode.ClipTrimL)
+            if (c.HasCurve)
+            {
+                // 속도 곡선이 걸린 조각: 끈 시간만큼의 원본 자리를 곡선의 시간 셈으로 찾는다(곡선은 원본에 붙어 있어 남는 부분의 빠르기는 그대로)
+                double len = c.Length;
+                double s = mode == DragMode.ClipTrimL ? c.SourceFree(d) : c.SourceFree(len + d);
+                s = Math.Max(0, Math.Min(SourceSeconds(c.Path), s));
+                bool head = (mode == DragMode.ClipTrimL) != c.Reverse;
+                if (head) c.In = Math.Min(s, c.Out - 0.02);
+                else c.Out = Math.Max(s, c.In + 0.02);
+            }
+            else if (mode == DragMode.ClipTrimL)
             {
                 if (c.Kind == "video")
                 {
