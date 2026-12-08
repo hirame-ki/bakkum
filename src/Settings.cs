@@ -19,12 +19,14 @@ namespace Bakkum
         public bool AnySource { get; set; }
         public bool StartWithWindows { get; set; }
         public bool RevealResult { get; set; }
-        /// none · claude-code · chatgpt · gemini-key · openrouter
+        /// none · claude-code · chatgpt · antigravity · gemini-key · openrouter
         public string AiProvider { get; set; }
         public string GeminiKeyProtected { get; set; }
         public string ClaudePath { get; set; }
         /// Claude Code가 구독이 아닌 '쓴 만큼 요금' 방식으로 로그인돼 있어도 쓸지(선생님이 직접 켜야 함)
         public bool ClaudeAllowMetered { get; set; }
+        /// Antigravity CLI가 개인 구글 계정 요금제로 로그인돼 있는지 확인하지 못해도 쓸지(선생님이 직접 켜야 함)
+        public bool AgyAllowMetered { get; set; }
         public string OpenRouterKeyProtected { get; set; }
         /// 지난번에 잘 읽은 OpenRouter 무료 모델(다음에 먼저 써 봄)
         public string OpenRouterLastModel { get; set; }

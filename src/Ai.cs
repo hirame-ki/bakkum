@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Bakkum - Copyright (C) 2026 hirame.ki, moonsune.zip - additional terms under GPL-3.0 section 7 apply, see NOTICE.txt
-// AI 연결: 선생님 본인의 Claude 구독(이 PC의 Claude Code), ChatGPT 요금제(OpenAI 로그인), Gemini 키, OpenRouter 무료 모델.
+// AI 연결: 선생님 본인의 Claude 구독(이 PC의 Claude Code), ChatGPT 요금제(OpenAI 로그인), 구글 계정의 Gemini(이 PC의 Antigravity CLI), Gemini 키, OpenRouter 무료 모델.
 // 비밀번호는 받지 않는다. Claude 로그인은 Claude Code 자체 화면에서, ChatGPT·OpenRouter 로그인은 각 회사의 브라우저 화면에서 한다.
-// ChatGPT는 ChatGpt.cs, OpenRouter는 OpenRouter.cs, 인터넷 요청은 Web.cs.
+// ChatGPT는 ChatGpt.cs, Antigravity CLI는 Antigravity.cs, OpenRouter는 OpenRouter.cs, 인터넷 요청은 Web.cs.
 // Claude Code를 부르는 방식과 그 근거(공식 문서)는 아래 ClaudeCode 설명에 있다.
 using System;
 using System.Collections.Concurrent;
@@ -104,6 +104,7 @@ namespace Bakkum
     {
         public const string ClaudeId = "claude-code";
         public const string ChatGptId = "chatgpt";
+        public const string AgyId = "antigravity";
         public const string GeminiId = "gemini-key";
         public const string OpenRouterId = "openrouter";
 
@@ -115,6 +116,7 @@ namespace Bakkum
                 var s = AppSettings.Current;
                 if (s.AiProvider == ClaudeId) return ClaudeCode.FindExe() != null;
                 if (s.AiProvider == ChatGptId) return ChatGpt.SignedIn;
+                if (s.AiProvider == AgyId) return Antigravity.FindExe() != null;
                 if (s.AiProvider == GeminiId) return !string.IsNullOrEmpty(s.GeminiKey);
                 if (s.AiProvider == OpenRouterId) return !string.IsNullOrEmpty(s.OpenRouterKey);
                 return false;
@@ -126,11 +128,12 @@ namespace Bakkum
             get { return AppSettings.Current.AiProvider == ClaudeId; }
         }
 
-        /// 연결마다 정해진 색(DESIGN.md): 쓰지 않음=회청, Claude=주황, ChatGPT=초록, Gemini=파랑, OpenRouter=보라
+        /// 연결마다 정해진 색(DESIGN.md): 쓰지 않음=회청, Claude=주황, ChatGPT=초록, Antigravity=청록, Gemini=파랑, OpenRouter=보라
         public static Hue HueOf(string provider)
         {
             if (provider == ClaudeId) return Theme.Orange;
             if (provider == ChatGptId) return Theme.Green;
+            if (provider == AgyId) return Theme.Teal;
             if (provider == GeminiId) return Theme.Blue;
             if (provider == OpenRouterId) return Theme.Purple;
             return Theme.Slate;
@@ -141,6 +144,7 @@ namespace Bakkum
         {
             if (provider == ClaudeId) return "Claude";
             if (provider == ChatGptId) return "ChatGPT";
+            if (provider == AgyId) return "Antigravity";
             if (provider == GeminiId) return "Gemini";
             if (provider == OpenRouterId) return "OpenRouter";
             return "AI";
@@ -189,6 +193,19 @@ namespace Bakkum
                 if (!ChatGpt.SignedIn) throw new UserFacingException("ChatGPT에 로그인되어 있지 않아요. 설정 → AI 연결에서 [ChatGPT로 계속하기]를 눌러 로그인해 주세요.");
                 return;
             }
+            if (s.AiProvider == AgyId)
+            {
+                job.Report("Antigravity 연결 확인 중", -1);
+                var st = Antigravity.Status();
+                if (!st.Found) throw new UserFacingException("이 PC에서 Antigravity CLI를 찾지 못했어요. 설정 → AI 연결을 확인해 주세요.");
+                if (st.Problem != null && !st.LoggedIn) throw new UserFacingException(st.Problem);
+                if (!st.LoggedIn) throw new UserFacingException("Antigravity에 로그인되어 있지 않아요. 설정 → AI 연결에서 [로그인 창 열기]를 눌러 구글 계정으로 로그인해 주세요.");
+                if (!st.Personal && !s.AgyAllowMetered)
+                {
+                    throw new UserFacingException("Antigravity가 개인 구글 계정 요금제로 로그인돼 있는지 확인하지 못했어요. 요금이 나갈 수 있어도 쓰려면 설정 → AI 연결에서 '그래도 쓰기'를 켜 주세요.");
+                }
+                return;
+            }
             if (s.AiProvider == GeminiId)
             {
                 if (string.IsNullOrEmpty(s.GeminiKey)) throw new UserFacingException("Gemini 키가 없어요. 설정 → AI 연결에서 키를 넣어 주세요.");
@@ -212,7 +229,7 @@ namespace Bakkum
         public static string Transcribe(IList<byte[]> jpegs, int first, Job job)
         {
             string prompt = Prompt(first, first + jpegs.Count - 1);
-            bool signedIn = IsClaude || AppSettings.Current.AiProvider == ChatGptId;
+            bool signedIn = IsClaude || AppSettings.Current.AiProvider == ChatGptId || AppSettings.Current.AiProvider == AgyId;
             string answer = Ask(SystemPrompt, prompt, jpegs, TimeSpan.FromSeconds((signedIn ? 240 : 180) + 30 * jpegs.Count), job);
             answer = StripFence(answer).Trim();
             if (!answer.StartsWith("<!--")) answer = "<!-- p. " + first + " -->\n\n" + answer;
@@ -225,6 +242,7 @@ namespace Bakkum
             var s = AppSettings.Current;
             if (s.AiProvider == ClaudeId) return ClaudeCode.Run(system, prompt, jpegs, limit, job);
             if (s.AiProvider == ChatGptId) return ChatGpt.Run(system, prompt, jpegs, limit, job);
+            if (s.AiProvider == AgyId) return Antigravity.Run(system, prompt, jpegs, limit, job);
             if (s.AiProvider == OpenRouterId) return OpenRouter.Run(s.OpenRouterKey, system, prompt, jpegs, limit, job);
             return Gemini.Run(s.GeminiKey, system, prompt, jpegs, limit, job);
         }
@@ -311,7 +329,7 @@ namespace Bakkum
         }
 
         /// PATH의 폴더들. 설치한 직후에는 이 프로그램이 받은 PATH가 옛것일 수 있어 사용자·컴퓨터 PATH도 읽는다. 상대 경로는 쓰지 않는다.
-        static List<string> PathDirs()
+        internal static List<string> PathDirs()
         {
             var dirs = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -531,7 +549,7 @@ namespace Bakkum
             throw new UserFacingException("Claude Code가 답을 주지 못하고 끝났어요. 잠시 뒤 다시 해 보세요.");
         }
 
-        static string Clip(string s, int max)
+        internal static string Clip(string s, int max)
         {
             s = (s ?? "").Replace("\r", "").Replace("\n", " / ").Trim();
             return s.Length > max ? s.Substring(0, max) + "…" : s;
@@ -554,7 +572,7 @@ namespace Bakkum
         /// .NET Framework의 Process는 표준 입력을 Console.InputEncoding으로 열고 곧바로 비운다.
         /// 그 인코딩이 BOM 있는 UTF-8이면(윈도우의 'UTF-8 전역 지원'을 켠 PC 등) BOM 3바이트가 맨 앞에 먼저 나가 첫 JSON 줄이 깨진다.
         /// 콘솔이 없는 창 프로그램은 Console.InputEncoding을 바꿀 수 없어서(SetConsoleCP 실패) 기억해 둔 값을 BOM 없는 UTF-8로 바꾼다.
-        static void InputWithoutBom()
+        internal static void InputWithoutBom()
         {
             try
             {
@@ -573,7 +591,7 @@ namespace Bakkum
         }
 
         /// npm으로 깐 claude.cmd는 명령 창(cmd.exe)을 거쳐 실행한다. /s는 맨 앞뒤 따옴표만 벗긴다.
-        static ProcessStartInfo Launch(string exe, string args)
+        internal static ProcessStartInfo Launch(string exe, string args)
         {
             if (!IsScript(exe)) return new ProcessStartInfo(exe, args);
             return new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /s /c \"\"" + exe + "\" " + args + "\"");
@@ -1010,6 +1028,7 @@ namespace Bakkum
         {
             if (provider == Ai.ClaudeId) return "Anthropic의 Claude — 선생님의 Claude 구독 계정으로";
             if (provider == Ai.ChatGptId) return "OpenAI의 ChatGPT — 선생님의 ChatGPT 요금제로";
+            if (provider == Ai.AgyId) return "Google의 Gemini — 이 PC의 Antigravity에 로그인한 구글 계정으로";
             if (provider == Ai.OpenRouterId) return "OpenRouter를 거쳐 무료 AI 모델로 — 선생님의 OpenRouter 계정으로";
             return "Google의 Gemini — 선생님이 넣은 키로";
         }
@@ -1018,6 +1037,7 @@ namespace Bakkum
         {
             if (provider == Ai.ClaudeId) return "Claude 계정 설정을 따라요. claude.ai → 설정 → 개인정보에서 '모델 개선에 도움'을 끄면 학습에 쓰이지 않아요.";
             if (provider == Ai.ChatGptId) return "OpenAI에 '저장하지 않기'로 보내요. 다만 이 연결 방식에서 학습에 쓰이는지는 OpenAI가 따로 밝히지 않았어요.";
+            if (provider == Ai.AgyId) return "Google 제품 개선에 쓰일 수 있고 사람이 볼 수도 있어요. Antigravity 설정에서 끌 수 있어요.";
             if (provider == Ai.OpenRouterId)
             {
                 return AppSettings.Current.OpenRouterNoTraining

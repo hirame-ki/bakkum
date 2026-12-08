@@ -4,6 +4,7 @@
 // 먼저 이 PC 안에 가짜 서버를 띄운다: python tools\mock_ai.py 포트
 // OpenRouter·ChatGPT 연결(로그인 → 키·토큰 받기 → 읽기 → 새로 고침 → 로그아웃)을 가짜 서버에 대고 처음부터 끝까지 돌려 본다.
 // Claude Code 연결은 가짜 Claude Code(tools\mock_claude.py)에 대고 돌려 본다(진짜 Claude Code는 부르지 않는다).
+// Antigravity CLI 연결은 가짜 agy(tools\mock_agy.py)에 대고 돌려 본다(진짜 Antigravity CLI는 부르지 않는다).
 // 진짜 서버·계정·설정은 건드리지 않는다: 주소는 127.0.0.1만 받고, 설정·로그인 파일은 임시 폴더에 두었다가 지운다.
 using System;
 using System.Collections.Generic;
@@ -59,6 +60,7 @@ namespace Bakkum
                 ChatGptTests();
                 MockChecks();
                 ClaudeTests();
+                AntigravityTests();
             }
             catch (Exception ex)
             {
@@ -521,6 +523,256 @@ namespace Bakkum
         static string Took(string answer, double seconds)
         {
             return Short(answer) + " (" + seconds.ToString("0.0") + "초, pid " + lastPid + (MockGone() ? " 끝남" : " 남음") + ")";
+        }
+
+        // ── Antigravity CLI(가짜: tools\mock_agy.py) ──
+
+        // tools\mock_agy.py의 KEY_VARS와 같아야 한다
+        static readonly string[] AgyKeyVars =
+        {
+            "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL", "AGY_ADC_AUTH",
+            "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_QUOTA_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_GENAI_USE_VERTEXAI",
+        };
+        static string agyReport;
+        static List<string> agyLaunches = new List<string>();
+        static bool agySetMode, agyCancel;
+        static int agyPrompts, agyReplyError;
+        static string agyReply;
+
+        static void AntigravityTests()
+        {
+            Cli.Print("[Antigravity CLI · 가짜]");
+            string script = FindTool("mock_agy.py");
+            if (script == null)
+            {
+                Check("가짜 Antigravity CLI(tools\\mock_agy.py)를 찾는다", false, null);
+                return;
+            }
+            string dir = Path.Combine(Temp, "agy");
+            Directory.CreateDirectory(dir);
+            string shim = Path.Combine(dir, "agy.cmd");
+            File.WriteAllText(shim, "@echo off\r\npython -I \"%MOCK_AGY_SCRIPT%\" %*\r\n", Encoding.ASCII);
+            agyReport = Path.Combine(dir, "report.jsonl");
+            Environment.SetEnvironmentVariable("MOCK_AGY_SCRIPT", script);
+            Environment.SetEnvironmentVariable("MOCK_AGY_REPORT", agyReport);
+            // 키·클라우드 프로젝트로 돌게 만드는 변수가 PC에 있어도 빼고 부르는지 보려고 일부러 넣는다(지어낸 값)
+            foreach (string v in AgyKeyVars) Environment.SetEnvironmentVariable(v, "selftest-must-not-pass");
+            string savedProvider = AppSettings.Current.AiProvider;
+            Antigravity.UseTestExe(shim);
+            try
+            {
+                Check("시험용 Antigravity CLI를 찾는다", Antigravity.FindExe() == shim, Antigravity.FindExe());
+                Check("요금제 표시를 읽는다: g1-…만 개인 요금제로 보고, 모르는 모양은 개인으로 보지 않는다",
+                    Antigravity.PlanOf("g1-plus-tier") == "Google AI Plus" && Antigravity.PlanOf("g1-something") == "개인" && Antigravity.PlanOf(null) == null &&
+                    Antigravity.PlanOf("standard-tier") == null && Antigravity.PlanOf("g1-" + new string('x', 60)) == null, null);
+
+                var st = AgyStatus("ok");
+                Check("로그인과 요금제(Google AI Pro)를 알아본다", st.Found && st.LoggedIn && st.Personal && st.Plan == "Google AI Pro" && st.Problem == null, Describe(st));
+                Check("상태 확인은 세션만 열고 묻지 않는다(명령줄·빈 작업 폴더·키 변수 뺌·initialize·session/new 모양이 맞다)",
+                    agyPrompts == 0 && agyLaunches.Count == 1 && lastFails.Count == 0, agyPrompts + "번 물음 · " + string.Join(" | ", lastFails));
+                Environment.SetEnvironmentVariable("MOCK_AGY_MODE", "signedout");
+                st = Antigravity.Status();
+                Check("상태는 [다시 확인] 전까지 잠시 기억한다", st.LoggedIn, Describe(st));
+                st = AgyStatus("signedout");
+                Check("로그아웃 상태(-32000)를 알아본다", st.Found && !st.LoggedIn && st.Problem == null, Describe(st));
+                st = AgyStatus("free");
+                Check("무료 계정도 개인 요금제로 본다", st.LoggedIn && st.Personal && st.Plan == "무료", Describe(st));
+                st = AgyStatus("ultra");
+                Check("Google AI Ultra를 알아본다", st.LoggedIn && st.Personal && st.Plan == "Google AI Ultra", Describe(st));
+                st = AgyStatus("metered");
+                Check("요금제 표시가 없으면 개인 요금제로 보지 않는다", st.LoggedIn && !st.Personal && st.Plan == null, Describe(st));
+                st = AgyStatus("strange");
+                Check("개인 요금제가 아닌 표시(enterprise-…)도 개인 요금제로 보지 않는다", st.LoggedIn && !st.Personal, Describe(st));
+                st = AgyStatus("old");
+                Check("acp를 모르는 옛 버전이면 업데이트를 알려 준다", !st.LoggedIn && Has(st.Problem, "agy update"), Describe(st));
+                st = AgyStatus("blocked_start");
+                Check("Google이 막은 계정이면 그렇게 알려 준다", !st.LoggedIn && Has(st.Problem, "막아 두었어요"), Describe(st));
+
+                bool threw;
+                double secs;
+                Encoding saved = Console.InputEncoding;
+                bool bom = SetConsoleInput(new UTF8Encoding(true));   // 'UTF-8 전역 지원'을 켠 PC처럼
+                string answer = AgyRun("ok", 30, out threw, out secs);
+                SetConsoleInput(saved);
+                Check("그림·질문을 보내고 답을 받는다(생각·계획 알림과 JSON이 아닌 줄은 답에 넣지 않는다)", !threw && answer == "안녕하세요", answer);
+                Check("명령줄(acp --sandbox --disable-telemetry)·빈 작업 폴더·키 변수 뺌·입력(ASCII, BOM 없음)·그림과 글 모양이 맞다",
+                    bom && lastFails.Count == 0 && agyLaunches.Count == 1 && agyPrompts == 1,
+                    bom ? string.Join(" | ", lastFails) + " · 켠 횟수 " + agyLaunches.Count : "BOM 시험을 준비하지 못함");
+
+                answer = AgyRun("auto", 30, out threw, out secs);
+                Check("묻지 않고 일하는 실행 모드(auto)로 열리면 default로 바꾼 뒤 묻는다", !threw && answer == "안녕하세요" && agySetMode && lastFails.Count == 0,
+                    answer + " · " + string.Join(" | ", lastFails));
+                answer = AgyRun("auto_stuck", 30, out threw, out secs);
+                Check("실행 모드를 못 바꿔도 물어는 본다(도구 조짐이 보이면 어차피 끈다)", !threw && answer == "안녕하세요" && agySetMode, answer);
+                answer = AgyRun("nosandbox", 30, out threw, out secs);
+                Check("샌드박스를 못 쓰는 PC면 --sandbox 없이 한 번 더 켠다", !threw && answer == "안녕하세요" && agyLaunches.Count == 2 &&
+                    agyLaunches[0] == "acp --sandbox --disable-telemetry" && agyLaunches[1] == "acp --disable-telemetry" && lastFails.Count == 0,
+                    answer + " · " + string.Join(" / ", agyLaunches) + " · " + string.Join(" | ", lastFails));
+
+                answer = AgyRun("tool", 60, out threw, out secs);
+                Check("도구를 쓰려는 조짐(tool_call)이 보이면 바로 끈다", threw && Has(answer, "허락하지 않은") && secs < 15 && MockGone(), Took(answer, secs));
+                answer = AgyRun("permission", 60, out threw, out secs);
+                Check("권한을 물으면 거절(reject_once)로 답하고 끈다", threw && Has(answer, "허락하지 않은") && agyReply == "selected:reject-once" && secs < 15 && MockGone(),
+                    Took(answer, secs) + " · 답 " + agyReply);
+                answer = AgyRun("ask_file", 60, out threw, out secs);
+                Check("파일을 읽어 달라는 요청에는 '못 한다'(-32601)로 답하고 끈다", threw && Has(answer, "허락하지 않은") && agyReplyError == -32601 && secs < 15 && MockGone(),
+                    Took(answer, secs) + " · 답 " + agyReplyError);
+
+                answer = AgyRun("signedout", 60, out threw, out secs);
+                Check("로그인이 없으면 로그인하라고 한다", threw && Has(answer, "로그인 창 열기") && agyPrompts == 0, answer);
+                answer = AgyRun("signedout_late", 60, out threw, out secs);
+                Check("묻는 중에 로그인이 풀려도 로그인하라고 한다", threw && Has(answer, "로그인 창 열기"), answer);
+                answer = AgyRun("limit", 60, out threw, out secs);
+                Check("사용 한도에 닿으면 쉬운 말로 알린다", threw && Has(answer, "사용 한도에 닿았어요"), answer);
+                answer = AgyRun("blocked", 60, out threw, out secs);
+                Check("Google이 계정을 막았으면(TOS_VIOLATION) 그렇게 알린다", threw && Has(answer, "막아 두었어요"), answer);
+                answer = AgyRun("too_long", 60, out threw, out secs);
+                Check("문서가 너무 길면 줄이라고 알린다", threw && Has(answer, "한 번에 읽을 수 있는 양"), answer);
+                answer = AgyRun("busy", 60, out threw, out secs);
+                Check("Google 쪽이 붐비면 잠시 뒤 다시 하라고 한다", threw && Has(answer, "붐벼요"), answer);
+                answer = AgyRun("strange_error", 60, out threw, out secs);
+                Check("모르는 오류는 지어내지 않고 '답을 주지 못했다'고 한다", threw && Has(answer, "답을 주지 못하고 끝났어요"), answer);
+                answer = AgyRun("exit_mid", 60, out threw, out secs);
+                Check("묻는 중에 프로그램이 꺼지면 기다리지 않고 알린다", threw && Has(answer, "답을 주지 못하고 끝났어요") && secs < 15, Took(answer, secs));
+                answer = AgyRun("old", 60, out threw, out secs);
+                Check("옛 버전(acp 없음)이면 업데이트를 알려 준다", threw && Has(answer, "agy update"), answer);
+                answer = AgyRun("noimage", 60, out threw, out secs);
+                Check("그림을 못 받는 버전이면 보내지 않고 알린다", threw && Has(answer, "그림을 받지 못해요") && agyPrompts == 0, answer + " · " + agyPrompts + "번 물음");
+                answer = AgyRun("refusal", 60, out threw, out secs);
+                Check("답하지 않겠다고 하면(refusal) 그렇게 알린다", threw && Has(answer, "답하지 않겠다고"), answer);
+                answer = AgyRun("empty", 60, out threw, out secs);
+                Check("빈 답은 결과로 쓰지 않는다", threw && Has(answer, "빈 답"), answer);
+                answer = AgyRun("max_tokens", 60, out threw, out secs);
+                Check("답이 길어 끊기면 끝에 알려 준다", !threw && answer == "안녕하세요\n\n(답이 길어서 여기서 끊겼어요)", answer);
+
+                answer = AgyRun("hang", 4, out threw, out secs);
+                Check("제한 시간이 지나면 끄고 알린다", threw && Has(answer, "안에 답을 끝내지 못해") && secs < 15 && MockGone(), Took(answer, secs));
+                answer = AgyRun("hang_start", 4, out threw, out secs);
+                Check("시작(initialize)에서 멈춰 있어도 제한 시간 뒤 끈다", threw && Has(answer, "안에 답을 끝내지 못해") && secs < 15 && MockGone(), Took(answer, secs));
+                answer = AgyRun("slow_exit", 60, out threw, out secs);
+                Check("답을 준 뒤 끝나지 않으면 잠깐 기다렸다 끄고 그 답을 쓴다", !threw && answer == "안녕하세요" && secs < 15 && MockGone(), Took(answer, secs));
+
+                // 취소: 1.5초 뒤 작업을 취소한다
+                Environment.SetEnvironmentVariable("MOCK_AGY_MODE", "hang");
+                try { File.Delete(agyReport); }
+                catch { }
+                var job = NewJob();
+                bool cancelled = false;
+                var watch = Stopwatch.StartNew();
+                using (new Timer(delegate { job.Cancelled = true; }, null, 1500, Timeout.Infinite))
+                {
+                    try { Antigravity.Run(ClaudeGuide, Prompt, Pictures, TimeSpan.FromSeconds(60), job); }
+                    catch (OperationCanceledException) { cancelled = true; }
+                    catch (UserFacingException) { }
+                }
+                ReadAgyReport();
+                Check("작업을 취소하면 취소 알림(session/cancel)을 보내고 끈다", cancelled && agyCancel && watch.Elapsed.TotalSeconds < 15 && MockGone(),
+                    "취소 " + cancelled + " · 알림 " + agyCancel + " · " + watch.Elapsed.TotalSeconds.ToString("0.0") + "초");
+
+                // 고른 연결로 이어지는지
+                AppSettings.Current.AiProvider = Ai.AgyId;
+                AppSettings.Current.AgyAllowMetered = false;
+                Check("AI 연결로 고르면 'AI로'가 켜지고 이름·색이 정해져 있다", Ai.Configured && Ai.NameOf(Ai.AgyId) == "Antigravity" && Ai.HueOf(Ai.AgyId) == Theme.Teal, null);
+                AgyStatus("metered");
+                string refused = null;
+                try { Ai.EnsureReady(NewJob()); }
+                catch (UserFacingException ex) { refused = ex.Message; }
+                Check("요금제를 확인하지 못한 계정은 스위치를 켜기 전에는 보내지 않는다", Has(refused, "그래도 쓰기"), refused);
+                AppSettings.Current.AgyAllowMetered = true;
+                refused = null;
+                try { Ai.EnsureReady(NewJob()); }
+                catch (UserFacingException ex) { refused = ex.Message; }
+                Check("스위치를 켜면 보낸다", refused == null, refused);
+                AppSettings.Current.AgyAllowMetered = false;
+                AgyStatus("signedout");
+                refused = null;
+                try { Ai.EnsureReady(NewJob()); }
+                catch (UserFacingException ex) { refused = ex.Message; }
+                Check("로그인이 없으면 보내기 전에 알려 준다", Has(refused, "로그인 창 열기"), refused);
+                Environment.SetEnvironmentVariable("MOCK_AGY_MODE", "ok");
+                string routed = null;
+                try { routed = Ai.Ask(ClaudeGuide, Prompt, Pictures, TimeSpan.FromSeconds(30), NewJob()); }
+                catch (UserFacingException ex) { routed = ex.Message; }
+                Check("Ai.Ask가 Antigravity CLI로 보낸다(Gemini 키 길로 새지 않는다)", routed == "안녕하세요", routed);
+            }
+            finally
+            {
+                Antigravity.UseTestExe(null);
+                AppSettings.Current.AiProvider = savedProvider;
+                AppSettings.Current.AgyAllowMetered = false;
+                foreach (string v in new[] { "MOCK_AGY_MODE", "MOCK_AGY_SCRIPT", "MOCK_AGY_REPORT" }) Environment.SetEnvironmentVariable(v, null);
+                foreach (string v in AgyKeyVars) Environment.SetEnvironmentVariable(v, null);
+            }
+        }
+
+        static Antigravity.StatusInfo AgyStatus(string mode)
+        {
+            Environment.SetEnvironmentVariable("MOCK_AGY_MODE", mode);
+            try { File.Delete(agyReport); }
+            catch { }
+            Antigravity.Forget();
+            var st = Antigravity.Status();
+            ReadAgyReport();
+            return st;
+        }
+
+        static string AgyRun(string mode, int limitSeconds, out bool threw, out double seconds)
+        {
+            Environment.SetEnvironmentVariable("MOCK_AGY_MODE", mode);
+            try { File.Delete(agyReport); }
+            catch { }
+            var watch = Stopwatch.StartNew();
+            threw = false;
+            string answer;
+            try { answer = Antigravity.Run(ClaudeGuide, Prompt, Pictures, TimeSpan.FromSeconds(limitSeconds), NewJob()); }
+            catch (UserFacingException ex)
+            {
+                threw = true;
+                answer = ex.Message;
+            }
+            seconds = watch.Elapsed.TotalSeconds;
+            ReadAgyReport();
+            return answer;
+        }
+
+        /// 가짜 Antigravity CLI가 적어 둔 것: 틀린 점, 켠 횟수와 명령줄, 받은 알림, 우리가 준 답
+        static void ReadAgyReport()
+        {
+            lastFails = new List<string>();
+            lastPid = 0;
+            agyLaunches = new List<string>();
+            agySetMode = agyCancel = false;
+            agyPrompts = agyReplyError = 0;
+            agyReply = null;
+            if (!File.Exists(agyReport)) return;
+            foreach (string line in File.ReadAllLines(agyReport, Encoding.UTF8))
+            {
+                var d = Json.Parse(line);
+                string f = Json.S(d, "fail");
+                if (f != null) lastFails.Add(f);
+                if (Json.Get(d, "pid") != null)
+                {
+                    lastPid = Json.I(d, "pid");
+                    agyLaunches.Add(string.Join(" ", (Json.A(d, "argv") ?? new object[0]).Select(x => x as string)));
+                }
+                if (Json.B(d, "set_mode")) agySetMode = true;
+                if (Json.B(d, "cancel")) agyCancel = true;
+                if (Json.B(d, "prompt")) agyPrompts++;
+                if (d != null && d.ContainsKey("reply"))
+                {
+                    var o = Json.D(Json.D(d, "reply"), "outcome");
+                    if (o != null) agyReply = Json.S(o, "outcome") + ":" + Json.S(o, "optionId");
+                    agyReplyError = Json.I(d, "reply_error");
+                }
+            }
+            try { File.Delete(agyReport); }
+            catch { }
+        }
+
+        static string Describe(Antigravity.StatusInfo st)
+        {
+            if (st == null) return "null";
+            return "Found=" + st.Found + " LoggedIn=" + st.LoggedIn + " Personal=" + st.Personal + " Plan=" + (st.Plan ?? "없음") + " Problem=" + (st.Problem ?? "없음");
         }
 
         // ── 도우미 ──

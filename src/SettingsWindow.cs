@@ -35,6 +35,9 @@ namespace Bakkum
         StatusPill claudePill;
         Button claudeLogin, claudeRecheck, claudeInstall;
 
+        StatusPill agyPill;
+        Button agyLogin, agyRecheck, agyInstall;
+
         StatusPill gptPill;
         Button gptSignIn, gptCancel, gptUsage, gptSignOut;
         volatile bool gptCancelled;
@@ -330,7 +333,7 @@ namespace Bakkum
         sealed class Choices
         {
             string menuShape, triggerKey, aiProvider, uiStyle, uiMood, sayVoice;
-            bool anySource, startWithWindows, revealResult, claudeMetered, orNoTraining, autoOrder, checkUpdates;
+            bool anySource, startWithWindows, revealResult, claudeMetered, agyMetered, orNoTraining, autoOrder, checkUpdates;
             // 화면 캡처 쪽
             Dictionary<string, string> captureKeys;
             string captureAfter, captureFolder, captureFormat;
@@ -353,6 +356,7 @@ namespace Bakkum
                     startWithWindows = s.StartWithWindows,
                     revealResult = s.RevealResult,
                     claudeMetered = s.ClaudeAllowMetered,
+                    agyMetered = s.AgyAllowMetered,
                     orNoTraining = s.OpenRouterNoTraining,
                     autoOrder = s.AutoOrder,
                     checkUpdates = s.CheckUpdates,
@@ -382,7 +386,7 @@ namespace Bakkum
             {
                 return menuShape == o.menuShape && uiStyle == o.uiStyle && uiMood == o.uiMood && triggerKey == o.triggerKey && (aiProvider ?? "none") == (o.aiProvider ?? "none")
                     && anySource == o.anySource && startWithWindows == o.startWithWindows && revealResult == o.revealResult
-                    && claudeMetered == o.claudeMetered && orNoTraining == o.orNoTraining && autoOrder == o.autoOrder
+                    && claudeMetered == o.claudeMetered && agyMetered == o.agyMetered && orNoTraining == o.orNoTraining && autoOrder == o.autoOrder
                     && checkUpdates == o.checkUpdates
                     && CaptureKeys.Signature(captureKeys) == CaptureKeys.Signature(o.captureKeys)
                     && captureAfter == o.captureAfter && (captureFolder ?? "") == (o.captureFolder ?? "") && captureFormat == o.captureFormat
@@ -406,6 +410,7 @@ namespace Bakkum
                 s.StartWithWindows = startWithWindows;
                 s.RevealResult = revealResult;
                 s.ClaudeAllowMetered = claudeMetered;
+                s.AgyAllowMetered = agyMetered;
                 s.OpenRouterNoTraining = orNoTraining;
                 s.AutoOrder = autoOrder;
                 s.CheckUpdates = checkUpdates;
@@ -785,6 +790,9 @@ namespace Bakkum
             var gpt = AddRow(list, Ai.ChatGptId, "ChatGPT", "ChatGPT Plus·Pro 요금제 · OpenAI 로그인", "구독", Theme.Green);
             ChatGptDetails(gpt.Details);
 
+            var agy = AddRow(list, Ai.AgyId, "Antigravity", "구글 계정의 Gemini · 이 PC의 Antigravity CLI로", "시험", Theme.Teal);
+            AgyDetails(agy.Details);
+
             var gemini = AddRow(list, Ai.GeminiId, "Gemini", "Google AI Studio 키 · 무료 키도 돼요", "키", Theme.Blue);
             GeminiDetails(gemini.Details);
 
@@ -856,6 +864,36 @@ namespace Bakkum
                 Save();
             });
             d.Children.Add(Spaced(metered, 16));
+        }
+
+        void AgyDetails(StackPanel d)
+        {
+            agyPill = new StatusPill();
+            d.Children.Add(agyPill);
+            d.Children.Add(DetailText("구글이 만든 Antigravity CLI(agy)를 이 PC에 깔고 구글 계정으로 로그인해 두면, 그 계정의 Gemini 사용량으로 이어 써요. 무료 계정도 돼요. 로그인은 구글 화면에서 하고, 이 프로그램은 로그인 정보를 보거나 저장하지 않아요."));
+            agyLogin = Theme.MakeButton("로그인 창 열기", "Line");
+            agyLogin.Click += delegate
+            {
+                if (!Antigravity.OpenLogin()) agyPill.Set("로그인 창을 열지 못했어요", Theme.Coral);
+                else agyPill.Set("로그인 창에서 마친 뒤 [다시 확인]을 눌러 주세요", Theme.Orange);
+            };
+            agyRecheck = Theme.MakeButton("다시 확인", "Quiet");
+            agyRecheck.Click += delegate
+            {
+                Antigravity.Forget();
+                RefreshAi();
+            };
+            agyInstall = Theme.MakeButton("설치 방법", "Line");
+            agyInstall.Click += delegate { ShowAgyInstall(); };
+            d.Children.Add(Spaced(Theme.ButtonRow(agyInstall, agyLogin, agyRecheck), 14));
+            AgyButtons(true, true);   // 확인이 끝날 때까지는 [다시 확인]만
+            var metered = Theme.Switch("요금제를 확인하지 못한 계정이어도 쓰기", "켜면 Google 요금이 나갈 수 있어요.", s.AgyAllowMetered, delegate (bool on)
+            {
+                s.AgyAllowMetered = on;
+                Save();
+            });
+            d.Children.Add(Spaced(metered, 16));
+            d.Children.Add(Spaced(Theme.Warning("시험 기능이에요. 보낸 내용은 Google이 제품을 고치는 데 쓸 수 있고 사람이 볼 수도 있어요. 만 18세 이상 개인 구글 계정으로 쓰고(학교 계정은 막혀 있을 수 있어요), Google이 이런 쓰임을 허용하지 않기로 하면 그 계정의 Antigravity 사용이 멈출 수 있어요."), 14));
         }
 
         void ChatGptDetails(StackPanel d)
@@ -1330,6 +1368,7 @@ namespace Bakkum
             string p = s.AiProvider ?? "none";
             if (p == Ai.ClaudeId) RefreshClaude();
             if (p == Ai.ChatGptId) ShowChatGpt();
+            if (p == Ai.AgyId) RefreshAgy();
             if (p == Ai.GeminiId) ShowGemini();
             if (p == Ai.OpenRouterId) ShowOpenRouter();
         }
@@ -1372,6 +1411,62 @@ namespace Bakkum
             else if (!st.LoggedIn) claudePill.Set(st.Problem ?? "로그인이 필요해요 · [로그인 창 열기]를 눌러 주세요", Theme.Orange);
             else if (st.Subscription) claudePill.Set("연결됨 · Claude 구독 계정으로 로그인돼 있어요", Theme.Green);
             else claudePill.Set("'쓴 만큼 요금' 계정이에요 · 아래 스위치를 켜야 써요", Theme.Orange);
+        }
+
+        void RefreshAgy()
+        {
+            if (Demo)
+            {
+                bool on = DemoSignedIn("agy");
+                AgyButtons(on, on);
+                if (on) agyPill.Set("연결됨 · 구글 계정(Google AI Pro)으로 로그인돼 있어요", Theme.Green);
+                else agyPill.Set("이 PC에서 Antigravity CLI를 찾지 못했어요 · [설치 방법]을 눌러 보세요", Theme.Orange);
+                return;
+            }
+            agyPill.Set("확인 중", Theme.Slate);
+            Task.Run(() => Antigravity.Status()).ContinueWith(t =>
+            {
+                var st = t.IsFaulted ? null : t.Result;
+                Dispatcher.BeginInvoke(new Action(delegate { ShowAgy(st); }));
+            });
+        }
+
+        /// 상황에 맞는 단추만: 없으면 [설치 방법], 로그인 전이면 [로그인 창 열기], 연결되면 [다시 확인]만 테두리 단추로
+        void AgyButtons(bool found, bool loggedIn)
+        {
+            agyInstall.Visibility = found ? Visibility.Collapsed : Visibility.Visible;
+            agyLogin.Visibility = found && !loggedIn ? Visibility.Visible : Visibility.Collapsed;
+            agyRecheck.Style = Theme.GetStyle(found && loggedIn ? "Line" : "Quiet");
+        }
+
+        void ShowAgy(Antigravity.StatusInfo st)
+        {
+            if (st == null)
+            {
+                agyPill.Set("상태를 확인하지 못했어요", Theme.Coral);
+                return;
+            }
+            AgyButtons(st.Found, st.LoggedIn);
+            if (!st.Found) agyPill.Set("이 PC에서 Antigravity CLI를 찾지 못했어요 · [설치 방법]을 눌러 보세요", Theme.Orange);
+            else if (!st.LoggedIn) agyPill.Set(st.Problem ?? "로그인이 필요해요 · [로그인 창 열기]를 눌러 주세요", Theme.Orange);
+            else if (st.Personal) agyPill.Set("연결됨 · 구글 계정(" + st.Plan + ")으로 로그인돼 있어요", Theme.Green);
+            else agyPill.Set("요금제를 확인하지 못했어요 · 아래 스위치를 켜야 써요", Theme.Orange);
+        }
+
+        /// 설치 명령은 구글이 바꿀 수 있어 여기 적지 않고, 구글의 설치 안내 쪽을 연다.
+        void ShowAgyInstall()
+        {
+            var steps = new StackPanel();
+            steps.Children.Add(Theme.Body("① [안내 쪽 열기]를 누르면 구글의 설치 안내가 브라우저에서 열려요."));
+            var two = Theme.Body("② 'Antigravity CLI' 칸의 Windows (PowerShell) 명령을 복사해, 시작 메뉴에서 연 PowerShell에 붙여 넣고 Enter를 눌러요.");
+            two.Margin = new Thickness(0, 8, 0, 0);
+            steps.Children.Add(two);
+            var three = Theme.Body("③ 설치가 끝나면 설정 창에서 [다시 확인] → [로그인 창 열기]를 눌러요.");
+            three.Margin = new Thickness(0, 8, 0, 0);
+            steps.Children.Add(three);
+            int pick = Dialog.Ask(this, Theme.Teal, "box", "Antigravity CLI 설치 방법",
+                "Antigravity CLI(agy)는 구글이 만든 프로그램이에요. 한 번만 설치하면 돼요.", steps, "닫기", "안내 쪽 열기");
+            if (pick == 1) Open(Antigravity.InstallPage);
         }
 
         void ShowInstallHelp()
