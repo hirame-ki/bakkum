@@ -535,7 +535,7 @@ namespace Bakkum
 
         static void DrawPipBorder(DrawingContext dc, VItem it, Rect box, double W, double H)
         {
-            if (!it.Border || it.Chroma) return;
+            if (!it.Border || it.PipBare()) return;
             double thick = Math.Max(1, Math.Min(W, H) * 0.006);
             var pen = PenOf(it.BorderRgb, 1, thick);
             if (it.Circle) dc.DrawEllipse(null, pen, new Point(box.X + box.Width / 2, box.Y + box.Height / 2), box.Width / 2, box.Height / 2);
@@ -656,7 +656,7 @@ namespace Bakkum
             foreach (var it in p.Items)
             {
                 if (t < it.Start - 1e-6 || t >= it.End) continue;
-                if (it.Kind == "pip" && (!it.Border || it.Chroma)) continue;
+                if (it.Kind == "pip" && (!it.Border || it.PipBare())) continue;
                 var st = VAnim.Item(it, t);
                 if (!st.Visible) continue;
                 any = true;

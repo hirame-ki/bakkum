@@ -244,6 +244,16 @@ namespace Bakkum
         public bool Chroma;
         public uint ChromaRgb = 0x00B140;
         public double ChromaTol = 0.35;
+        /// 겹치기 방식: ""(보통) · screen(밝게: 검은 곳이 사라진다) · multiply(어둡게: 흰 곳이 사라진다) · add(빛 더하기) · overlay(대비)
+        public string Blend = "";
+        /// 가장자리 부드럽게: 가장자리에서 안쪽으로 옅어지는 폭(보이는 화면의 짧은 변에 대한 비율, 0이면 끔, 0.5면 가운데까지)
+        public double Feather;
+
+        /// 테두리를 그리지 않는 작은 화면(바탕을 지웠거나, 섞어 겹쳤거나, 가장자리를 흐린 것)
+        public bool PipBare()
+        {
+            return Chroma || Feather > 0.001 || !string.IsNullOrEmpty(Blend);
+        }
 
         /// 사용자가 붙인 이름(내 꾸밈 저장용)
         public string Name;

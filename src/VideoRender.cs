@@ -274,6 +274,39 @@ namespace Bakkum
         /// oval이면 clip 안의 타원만, key가 있으면 그 색을 뺀다.
         public static void Place(byte[] src, int sw, int sh, Rect clip, byte[] dst, int dw, int dh, Matrix m, double opacity, bool oval, Keyer key)
         {
+            Place(src, sw, sh, clip, dst, dw, dh, m, opacity, oval, key, 0, 0);
+        }
+
+        /// 겹치기 방식의 이름 → 번호(0 보통 · 1 밝게 · 2 어둡게 · 3 빛 더하기 · 4 대비). 모르는 이름은 보통.
+        public static int BlendOf(string id)
+        {
+            switch (id ?? "")
+            {
+                case "screen": return 1;
+                case "multiply": return 2;
+                case "add": return 3;
+                case "overlay": return 4;
+                default: return 0;
+            }
+        }
+
+        /// 바탕 d에 그림 s를 겹친 값(한 색, 0~255). 1 밝게(스크린): 검정은 아무것도 바꾸지 않는다. 2 어둡게(곱하기): 흰색은 아무것도 바꾸지 않는다.
+        /// 3 빛 더하기: 더해서 255에서 멈춘다. 4 대비(오버레이): 어두운 바탕은 더 어둡게, 밝은 바탕은 더 밝게.
+        public static int Mix(int mode, int d, int s)
+        {
+            switch (mode)
+            {
+                case 1: return 255 - ((255 - d) * (255 - s) + 127) / 255;
+                case 2: return (d * s + 127) / 255;
+                case 3: return d + s > 255 ? 255 : d + s;
+                case 4: return d < 128 ? (2 * d * s + 127) / 255 : 255 - (2 * (255 - d) * (255 - s) + 127) / 255;
+                default: return s;
+            }
+        }
+
+        /// blend: 겹치기 방식(BlendOf의 번호). feather: 가장자리에서 안쪽으로 옅어지는 폭(원본 픽셀, 0이면 끔). 타원이면 둘레에서, 아니면 네 변에서 잰다.
+        public static void Place(byte[] src, int sw, int sh, Rect clip, byte[] dst, int dw, int dh, Matrix m, double opacity, bool oval, Keyer key, int blend, double feather)
+        {
             if (src == null || !m.HasInverse || opacity <= 0.002) return;
             clip.Intersect(new Rect(0, 0, sw, sh));
             if (clip.IsEmpty || clip.Width < 0.5 || clip.Height < 0.5) return;
@@ -291,11 +324,12 @@ namespace Bakkum
             double cl = clip.Left, ct = clip.Top, cr = clip.Right, cb = clip.Bottom;
             double ocx = (cl + cr) / 2, ocy = (ct + cb) / 2, orx = Math.Max(0.5, (cr - cl) / 2), ory = Math.Max(0.5, (cb - ct) / 2);
             int alpha = (int)Math.Round(Math.Max(0, Math.Min(1, opacity)) * 256);
+            double softR = Math.Min(orx, ory);
             double m11 = inv.M11, m12 = inv.M12, m21 = inv.M21, m22 = inv.M22, ox = inv.OffsetX, oy = inv.OffsetY;
             int swm = sw - 1, shm = sh - 1;
             // 돌리지 않은 그림(거의 모든 장면)은 빠른 길로: 크기까지 같으면 줄째 옮기고, 크기만 다르면 칸 자리를 미리 셈해 둔다.
             // 셈은 아래의 느린 길과 같아서 나오는 그림도 같다.
-            if (!SlowOnly && !oval && key == null && m12 == 0 && m21 == 0 && m11 != 0 && m22 != 0)
+            if (!SlowOnly && !oval && key == null && blend == 0 && feather <= 0 && m12 == 0 && m21 == 0 && m11 != 0 && m22 != 0)
             {
                 if (alpha >= 256 && PlaceCopy(src, sw, cl, ct, cr, cb, dst, dw, m11, m22, ox, oy, x0, x1, y0, y1)) return;
                 PlaceStraight(src, sw, sh, cl, ct, cr, cb, dst, dw, m11, m22, ox, oy, x0, x1, y0, y1, alpha);
@@ -310,10 +344,32 @@ namespace Bakkum
                 for (int x = x0; x < x1; x++, d += 4, sx += m11, sy += m12)
                 {
                     if (sx < cl || sx >= cr || sy < ct || sy >= cb) continue;
+                    int soft = 256;
                     if (oval)
                     {
                         double u = (sx - ocx) / orx, v = (sy - ocy) / ory;
-                        if (u * u + v * v > 1) continue;
+                        double uv = u * u + v * v;
+                        if (uv > 1) continue;
+                        if (feather > 0)
+                        {
+                            double q = (1 - Math.Sqrt(uv)) * softR / feather;
+                            if (q < 1)
+                            {
+                                soft = (int)(q * q * (3 - 2 * q) * 256);
+                                if (soft <= 0) continue;
+                            }
+                        }
+                    }
+                    else if (feather > 0)
+                    {
+                        // 가로·세로를 따로 재어 곱한다(가까운 변 하나만 재면 모서리에 대각선 자국이 남는다)
+                        double qx = Math.Min(sx - cl, cr - sx) / feather, qy = Math.Min(sy - ct, cb - sy) / feather;
+                        if (qx < 1 || qy < 1)
+                        {
+                            double kx = qx >= 1 ? 1 : qx * qx * (3 - 2 * qx), ky = qy >= 1 ? 1 : qy * qy * (3 - 2 * qy);
+                            soft = (int)(kx * ky * 256);
+                            if (soft <= 0) continue;
+                        }
                     }
                     double fx = sx - 0.5, fy = sy - 0.5;
                     int ix = fx < 0 ? -1 : (int)fx, iy = fy < 0 ? -1 : (int)fy;
@@ -326,7 +382,7 @@ namespace Bakkum
                     int v0 = ((src[a] * (256 - ax) + src[b] * ax) * (256 - ay) + (src[c] * (256 - ax) + src[e] * ax) * ay + 32768) >> 16;
                     int v1 = ((src[a + 1] * (256 - ax) + src[b + 1] * ax) * (256 - ay) + (src[c + 1] * (256 - ax) + src[e + 1] * ax) * ay + 32768) >> 16;
                     int v2 = ((src[a + 2] * (256 - ax) + src[b + 2] * ax) * (256 - ay) + (src[c + 2] * (256 - ax) + src[e + 2] * ax) * ay + 32768) >> 16;
-                    int al = alpha;
+                    int al = soft >= 256 ? alpha : alpha * soft >> 8;
                     if (key != null)
                     {
                         int k = key.Alpha(v0, v1, v2);
@@ -337,6 +393,12 @@ namespace Bakkum
                             int lim = Math.Max(v0, v2);
                             if (v1 > lim) v1 = lim;
                         }
+                    }
+                    if (blend != 0)
+                    {
+                        v0 = Mix(blend, dst[d], v0);
+                        v1 = Mix(blend, dst[d + 1], v1);
+                        v2 = Mix(blend, dst[d + 2], v2);
                     }
                     if (al >= 256)
                     {
@@ -1873,7 +1935,8 @@ namespace Bakkum
             var b = o.Transform(new Point(cropW / 2, cropH / 2));
             var clip = new Rect(a, b);
             var key = it.Chroma ? VPx.Keyer.For(it.ChromaRgb, it.ChromaTol) : null;
-            VPx.Place(frame, fw, fh, clip, dst, W, H, m, st.Opacity, it.Circle, key);
+            double feather = Math.Max(0, Math.Min(0.5, it.Feather)) * Math.Min(clip.Width, clip.Height);
+            VPx.Place(frame, fw, fh, clip, dst, W, H, m, st.Opacity, it.Circle, key, VPx.BlendOf(it.Blend), feather);
         }
 
         public void Dispose()
