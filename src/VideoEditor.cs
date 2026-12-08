@@ -73,8 +73,12 @@ namespace Bakkum
         Button playBtn, undoBtn, redoBtn, cancelBusyBtn;
         ToggleButton magnetBtn, safeBtn, compareBtn, lightBtn, muteBtn;
         VTimeline timeline;
-        StackPanel panel;
+        /// 오른쪽 칸의 내용 전체(panelRoot)와, 지금 내용을 넣고 있는 곳(panel: 소제목을 만나면 그 구역의 속으로 바뀐다)
+        StackPanel panelRoot, panel;
         ScrollViewer panelScroll;
+        /// 오른쪽 칸 맨 위의 구역 바로가기 줄(구역이 셋 이상일 때만 보인다)
+        WrapPanel panelJump;
+        Border panelJumpWrap;
         readonly Dictionary<string, RadioButton> tabButtons = new Dictionary<string, RadioButton>();
         Rect canvasRect;
 
@@ -263,7 +267,7 @@ namespace Bakkum
         internal FrameworkElement DetachPanelForPreview()
         {
             panelScroll.Content = null;
-            return panel;
+            return panelRoot;
         }
 
         static void AddDemo(VProject p)
@@ -455,9 +459,18 @@ namespace Bakkum
             Grid.SetColumn(center, 0);
             body.Children.Add(center);
 
-            panel = new StackPanel();
-            panelScroll = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            var side = Theme.Card(panelScroll, 18);
+            panelRoot = new StackPanel();
+            panel = panelRoot;
+            panelScroll = new ScrollViewer { Content = panelRoot, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            // 구역 바로가기 줄은 스크롤되지 않게 칸 맨 위에 둔다(내용만 스크롤)
+            panelJump = new WrapPanel();
+            panelJumpWrap = new Border { Child = panelJump, BorderBrush = Theme.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 0, 0, 6), Margin = new Thickness(-4, -6, -4, 10), Visibility = Visibility.Collapsed };
+            WireJump();
+            var sideBody = new DockPanel();
+            DockPanel.SetDock(panelJumpWrap, Dock.Top);
+            sideBody.Children.Add(panelJumpWrap);
+            sideBody.Children.Add(panelScroll);
+            var side = Theme.Card(sideBody, 18);
             Grid.SetColumn(side, 1);
             body.Children.Add(side);
 

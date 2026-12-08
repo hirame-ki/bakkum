@@ -287,7 +287,7 @@ namespace Bakkum
         /// 글자·그림 칸의 '움직임' 설명과 단추
         void ItemMotionSection(VItem it)
         {
-            Label("움직임 (키프레임)");
+            Label("움직임 (키프레임)", "움직임");
             MotionExplainer(false);
             MotionButtons(it.Keys.Count);
         }
@@ -295,7 +295,7 @@ namespace Bakkum
         /// 화면 비율 칸의 '움직임' 설명과 단추(조각의 확대·자리)
         void ClipMotionSection(VClip c)
         {
-            Label("움직임 (키프레임)");
+            Label("움직임 (키프레임)", "움직임");
             MotionExplainer(true);
             MotionButtons(c.Keys.Count);
         }

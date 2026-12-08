@@ -30,7 +30,7 @@ namespace Bakkum
             // 시험 실행기(tools\run_tests.ps1)가 이미 임시 폴더를 정해 두었으면 그것을 쓰고(실행기가 지운다),
             // 여기서 만든 폴더는 시험이 끝나면 지운다(사본·녹화 같은 큰 파일이 임시 폴더에 쌓이지 않게).
             string madeData = null;
-            if (AppInfo.DataDirOverride == null && (what == "ai" || what == "aihwp" || what == "update" || what == "record" || what == "camreal" || what == "video" || what == "proxy" || what == "proxyquick" || what == "whisper" || what == "whisperturbo" || what == "phone" || what == "lecturehancom" || what == "voice" || what == "look" || what == "hncfind" || what == "capture" || what == "capturewheel" || what == "captureai" || what == "photocut" || what == "draw" || what == "say" || what == "web"))
+            if (AppInfo.DataDirOverride == null && (what == "ai" || what == "aihwp" || what == "update" || what == "record" || what == "camreal" || what == "video" || what == "proxy" || what == "proxyquick" || what == "whisper" || what == "whisperturbo" || what == "phone" || what == "lecturehancom" || what == "voice" || what == "look" || what == "hncfind" || what == "capture" || what == "capturewheel" || what == "captureai" || what == "photocut" || what == "draw" || what == "say" || what == "web" || what == "videoui"))
             {
                 madeData = Path.Combine(Path.GetTempPath(), "bakkum-aitest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 AppInfo.DataDirOverride = madeData;
@@ -48,6 +48,7 @@ namespace Bakkum
                 // 진짜 웹캠을 켜는 시험은 따로 부를 때만(불이 들어온다)
                 if (what == "camreal") CamRealTests();
                 if (what == "video") VideoTests();
+                if (what == "videoui") VideoUiTests();
                 // 움직임 표시(키프레임)·자막 너비만 빨리(파일을 만들지 않는다. video 시험도 맨 앞에서 부른다)
                 if (what == "keys") KeyframeTests();
                 // 2분짜리 영상을 만들어 넘기기 빠르기를 재는 무거운 시험(따로 부를 때만)
