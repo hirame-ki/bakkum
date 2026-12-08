@@ -68,6 +68,7 @@ namespace Bakkum
             var mk = ExportNow(mp, PlanFor(moving, 640, 360, 0, 5), null);
             var pm = Probe(moving);
             Check("내보내기: 사진 + 움직이는 그림 + 소리로 MP4", pm != null && pm.HasVideo && pm.HasAudio && pm.Width == 640 && pm.Height == 360 && Near(pm.Seconds, 5, 0.15) && mk.Outputs.Count == 1, Say(pm) + " · " + sw.ElapsedMilliseconds + "ms " + string.Join(" / ", mk.Problems));
+            if (pm != null) FastPathTests(moving);
             if (pm == null) return;
             BrokenFiles();
 

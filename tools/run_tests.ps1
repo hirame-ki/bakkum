@@ -33,6 +33,8 @@
 #   captureai (the capture AI tools, background removal and upscaling: the math and the download-and-verify path run with
 #   no files; the real models run only when -Dir\capture_ai\ holds isnet-general-use.onnx and realesr-general-x4v3.pth,
 #   on pictures drawn on the spot. No internet. Not in the default set).
+#   exportspeed (how fast the video editor exports: makes a 20-second 1080p video, exports it five ways and prints the
+#   time each stage took per frame. Heavy on the GPU and not a pass/fail check of speed. Not in the default set).
 #   photocut (Photo -> remove background on dropped photos: menu, the download question, many photos, stop, EXIF
 #   orientation, transparent PNG and a 48MP photo, with a fake mask in place of the model. Never downloads or runs the real model).
 # - net is the AI connection test (/selftest-net): OpenRouter and ChatGPT sign-in, refresh and sign-out,
