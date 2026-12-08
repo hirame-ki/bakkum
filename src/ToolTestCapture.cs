@@ -67,6 +67,7 @@ namespace Bakkum
                 CapRealScreenChecks();
                 CapOverlayOnScreenChecks();
                 CapSharpMonitorChecks();
+                CapSharpZoomChecks();
                 CapScrollOnScreenChecks();
                 CapPinOnScreenChecks();
                 CapScrollBrowserChecks();
@@ -2001,6 +2002,209 @@ namespace Bakkum
                 if (ses != null) ses.Cancel();
                 PumpUi(150);
             }
+        }
+
+        /// 화면 확대·화면에 그리기 창이 화면에 픽셀 그대로 뜨는지 본다(창은 포커스를 건드리지 않고 0.5초쯤씩 띄운다).
+        /// ① 주 화면(배율이 같은 모니터): 지금 화면을 얼려 1배로 띄우면 보통 창 그대로이고, 얼린 그림이 화면에 그대로 겹친다(메모리에서 견주기만 한다).
+        /// ② 배율이 주 화면과 다른 모니터가 있으면: 지어낸 무늬를 얼린 그림으로 깔고 1배(화면에 그리기)로 띄워 무늬가 픽셀 그대로인지,
+        ///    창의 실제 픽셀 자리에서 그린 네모가 그 픽셀에 놓이는지, 2배 확대가 픽셀마다 정확히 2×2로 보이는지 잰다.
+        ///    찍은 모습은 capture_sharp_zoom.png로 남긴다(창이 그 모니터를 가득 덮으므로 진짜 화면 내용은 들어가지 않는다).
+        static void CapSharpZoomChecks()
+        {
+            CaptureZoom z = null;
+            try
+            {
+                var desk = CaptureDesk.Grab(false, null);
+                var main = desk.Screens.FirstOrDefault(x => x.Primary) ?? desk.Screens[0];
+                Box m = main.Real;
+                z = CaptureZoom.ForTest(main, new Point(main.Dip.Width / 2, main.Dip.Height / 2), "draw", 2, false);
+                z.OpenQuietlyForTest();
+                PumpUi(500);
+                bool plain = !z.SharpForTest && Math.Abs(z.Left - main.Dip.X) < 0.01 && Math.Abs(z.Top - main.Dip.Y) < 0.01 && Math.Abs(z.Width - main.Dip.Width) < 0.01 && Math.Abs(z.Height - main.Dip.Height) < 0.01;
+                Point back = z.RootPointForTest(new Point(m.Width / 2, m.Height / 2));
+                bool sameSpot = Math.Abs(back.X - main.Dip.Width / 2) < 0.6 && Math.Abs(back.Y - main.Dip.Height / 2) < 0.6;
+                var onMain = CaptureDesk.GrabFrame(m);
+                z.Close();
+                z = null;
+                PumpUi(100);
+                Check("화면 확대: 배율이 같은 모니터(주 화면)에서는 보통 창 그대로 뜬다(자리·크기·마우스 자리 셈이 지금과 같다)", plain && sameSpot, "배율 " + Math.Round(main.Scale * 100) + "% · 가운데 픽셀 → " + Math.Round(back.X, 1) + "," + Math.Round(back.Y, 1));
+                // 안내 카드(왼쪽 아래)를 피해 위쪽에서 무늬(글자·테두리)가 가장 많은 칸을 골라 견준다
+                byte[] before = main.Pixels;
+                int bw = Math.Min(240, m.Width / 6), bh = Math.Min(160, m.Height / 6);
+                int bestX = 0, bestY = 0, bestEdges = -1;
+                for (int gy = 0; gy < 4; gy++)
+                {
+                    for (int gx = 0; gx < 6; gx++)
+                    {
+                        int x0 = (int)(m.Width * (0.04 + gx * 0.15)), y0 = (int)(m.Height * (0.06 + gy * 0.14));
+                        int edges = 0;
+                        for (int y = y0; y < y0 + bh; y += 2)
+                        {
+                            for (int x = x0; x < x0 + bw - 1; x++)
+                            {
+                                long i = ((long)y * m.Width + x) * 4;
+                                if (Math.Abs(before[i] - before[i + 4]) + Math.Abs(before[i + 1] - before[i + 5]) + Math.Abs(before[i + 2] - before[i + 6]) > 40) edges++;
+                            }
+                        }
+                        if (edges > bestEdges)
+                        {
+                            bestEdges = edges;
+                            bestX = x0;
+                            bestY = y0;
+                        }
+                    }
+                }
+                int same = 0, total = 0;
+                for (int y = bestY; y < bestY + bh; y++)
+                {
+                    for (int x = bestX; x < bestX + bw; x++)
+                    {
+                        long i = ((long)y * m.Width + x) * 4;
+                        int got = onMain.Px[y * m.Width + x];
+                        total++;
+                        if (Math.Abs(before[i] - (got & 255)) <= 2 && Math.Abs(before[i + 1] - ((got >> 8) & 255)) <= 2 && Math.Abs(before[i + 2] - ((got >> 16) & 255)) <= 2) same++;
+                    }
+                }
+                double mainShare = total == 0 ? 0 : (double)same / total;
+                if (bestEdges < 150) Cli.Print("       참고: 주 화면이 밋밋해서(무늬 " + bestEdges + ") 화면 확대 창의 얼린 그림이 밀리는지는 볼 수 없었음. 같은 픽셀 " + mainShare.ToString("0.000"));
+                else Check("화면 확대: 주 화면에서 1배로 띄운 얼린 그림이 화면에 픽셀 그대로 겹친다", mainShare > 0.99, "같은 픽셀 " + mainShare.ToString("0.0000") + " · 무늬 " + bestEdges);
+
+                var real = CaptureDesk.Layout().FirstOrDefault(x => SharpWindow.Needed(x));
+                if (real == null)
+                {
+                    Cli.Print("       참고: 배율이 주 화면과 다른 모니터가 없어, 그런 모니터에서 화면 확대·그리기 화면이 또렷한지는 이 PC에서 볼 수 없었음");
+                    return;
+                }
+                Box r = real.Real;
+                byte[] px = SharpPattern(r.Width, r.Height);
+                var sc = CaptureDesk.Fake(new[] { r }, new[] { px }, 1).Screens[0];
+                sc.Dip = real.Dip;
+                string where = r.Width + "×" + r.Height + " · 주 화면 " + Math.Round(MenuWindow.DpiScale() * 100) + "% · 이 모니터 " + Math.Round(real.Scale * 100) + "%";
+                var mid = new Point(sc.Dip.Width / 2, sc.Dip.Height / 2);
+
+                // 1배(화면에 그리기). 처음 설정대로 '확대한 그림을 부드럽게'를 켠 채.
+                z = CaptureZoom.ForTest(sc, mid, "draw", 2, false);
+                z.OpenQuietlyForTest();
+                PumpUi(600);
+                Check("배율이 다른 모니터: 화면 확대·그리기 창이 모니터별 배율 창으로 뜬다", z.SharpForTest, where);
+                var shot = CaptureDesk.GrabFrame(r);
+                // 안내 카드(아래쪽)를 피해 위쪽 70%를 통째로 견준다
+                long all1;
+                double share1 = PatternShare(shot, px, r.Width, 20, 20, r.Width - 20, (int)(r.Height * 0.7), new Rect(0, 0, r.Width, r.Height), 1, out all1);
+                Check("배율이 다른 모니터: 1배(화면에 그리기)에서는 1픽셀 무늬까지 그대로 보인다", shot.W == r.Width && shot.H == r.Height && share1 > 0.999, "같은 픽셀 " + share1.ToString("0.0000") + " · " + all1 + "픽셀");
+
+                // 마우스 자리: 창의 실제 픽셀 a → b를 Ctrl(네모)로 끈다. 1배이므로 그린 네모가 바로 그 픽셀에 놓여야 한다.
+                var a = new Point(Math.Floor(r.Width * 0.30), Math.Floor(r.Height * 0.20));
+                var b = new Point(Math.Floor(r.Width * 0.62), Math.Floor(r.Height * 0.52));
+                z.PressAt(z.RootPointForTest(a), Ctrl, false);
+                z.MovedTo(z.RootPointForTest(b), true);
+                z.ReleaseAt(z.RootPointForTest(b));
+                var marks = z.InkForTest.State.Marks;
+                bool placed = false;
+                string at = marks.Count + "개";
+                if (marks.Count == 1)
+                {
+                    var k = marks[0];
+                    double lx = Math.Min(k.X1, k.X2), ty = Math.Min(k.Y1, k.Y2), rx = Math.Max(k.X1, k.X2), by = Math.Max(k.Y1, k.Y2);
+                    placed = Math.Abs(lx - a.X) < 0.6 && Math.Abs(ty - a.Y) < 0.6 && Math.Abs(rx - b.X) < 0.6 && Math.Abs(by - b.Y) < 0.6;
+                    at = Math.Round(lx, 1) + "," + Math.Round(ty, 1) + " → " + Math.Round(rx, 1) + "," + Math.Round(by, 1) + " (바라는 값 " + a.X + "," + a.Y + " → " + b.X + "," + b.Y + ")";
+                }
+                Check("배율이 다른 모니터: 마우스로 끈 자리(실제 픽셀)에 그대로 그려진다", placed, at);
+                PumpUi(300);
+                shot = CaptureDesk.GrabFrame(r);
+                // 네모의 네 변 가운데는 빨강, 변에서 15픽셀 바깥은 무늬 그대로(회색)
+                int cx = (int)((a.X + b.X) / 2), cy = (int)((a.Y + b.Y) / 2);
+                int[][] on = { new[] { cx, (int)a.Y }, new[] { cx, (int)b.Y }, new[] { (int)a.X, cy }, new[] { (int)b.X, cy } };
+                int[][] off = { new[] { cx, (int)a.Y - 15 }, new[] { cx, (int)b.Y + 15 }, new[] { (int)a.X - 15, cy }, new[] { (int)b.X + 15, cy } };
+                int reds = 0, clean = 0;
+                foreach (var q in on) if (IsRed(shot.Px[q[1] * r.Width + q[0]])) reds++;
+                foreach (var q in off) if (!IsRed(shot.Px[q[1] * r.Width + q[0]])) clean++;
+                Check("배율이 다른 모니터: 그린 네모가 화면에서도 그 픽셀에 보인다", reds == 4 && clean == 4, "변 위 빨강 " + reds + "/4 · 바깥 깨끗 " + clean + "/4");
+                var bytes = new byte[shot.Px.Length * 4];
+                Buffer.BlockCopy(shot.Px, 0, bytes, 0, bytes.Length);
+                string path = P("capture_sharp_zoom.png");
+                SavePng(path, shot.W, shot.H, bytes);
+                Check("창 그림 capture_sharp_zoom.png(지어낸 화면 위의 화면에 그리기)", new FileInfo(path).Length > 4000, shot.W + "×" + shot.H);
+                z.Close();
+                z = null;
+                PumpUi(100);
+
+                // 2배 확대, '확대한 그림을 부드럽게'를 끈 모습: 그림의 한 픽셀이 화면에서 정확히 2×2로 보여야 한다
+                z = CaptureZoom.ForTest(sc, mid, "zoom", 2, false, false);
+                z.OpenQuietlyForTest();
+                PumpUi(600);
+                Rect v = z.ViewForTest;
+                shot = CaptureDesk.GrabFrame(r);
+                // 마우스가 마침 그 모니터에 있으면 보는 곳이 마우스를 따라간다. 보는 곳이 반 픽셀에 걸치면 어느 픽셀이 보일지 정해지지 않아 재지 않는다.
+                bool whole = Math.Abs(v.X * 2 - Math.Round(v.X * 2)) < 0.001 && Math.Abs(v.Y * 2 - Math.Round(v.Y * 2)) < 0.001 && Math.Abs(v.Width * 2 - r.Width) < 0.001;
+                if (!whole) Cli.Print("       참고: 보는 곳이 픽셀 사이에 걸쳐(" + v.X + "," + v.Y + ") 2배 확대가 픽셀마다 맞는지는 재지 않았음");
+                else
+                {
+                    long all2;
+                    double share2 = PatternShare(shot, px, r.Width, 20, 20, r.Width - 20, (int)(r.Height * 0.7), v, 2, out all2);
+                    Check("배율이 다른 모니터: 2배 확대(또렷한 네모)는 그림 한 픽셀이 화면 2×2 픽셀로 보인다", share2 > 0.999, "같은 픽셀 " + share2.ToString("0.0000") + " · " + all2 + "픽셀 · 보는 곳 " + v.X + "," + v.Y);
+                }
+            }
+            catch (Exception ex)
+            {
+                Check("화면 확대 창이 화면에 뜬다", false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                if (z != null)
+                {
+                    try { z.Close(); }
+                    catch (InvalidOperationException) { }
+                }
+                PumpUi(150);
+            }
+        }
+
+        /// 지어낸 화면: 1픽셀 바둑판 · 3픽셀마다 세로줄 · 밋밋한 칸이 번갈아 놓인 회색 무늬(늘이거나 줄이면 바로 뭉개진다)
+        static byte[] SharpPattern(int w, int h)
+        {
+            var px = new byte[(long)w * h * 4];
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int tile = (x / 160 + y / 120) % 3;
+                    byte v = 240;
+                    if (tile == 0) v = (byte)(((x + y) & 1) == 0 ? 255 : 0);
+                    else if (tile == 1) v = (byte)(x % 3 == 0 ? 40 : 250);
+                    long i = ((long)y * w + x) * 4;
+                    px[i] = v;
+                    px[i + 1] = v;
+                    px[i + 2] = v;
+                    px[i + 3] = 255;
+                }
+            }
+            return px;
+        }
+
+        /// 찍은 화면의 (x0,y0)~(x1,y1)이 무늬 px(너비 w)를 view에서 zoom배로 본 모습과 같은 픽셀의 비율
+        static double PatternShare(ScrollFrame shot, byte[] px, int w, int x0, int y0, int x1, int y1, Rect view, double zoom, out long all)
+        {
+            long same = 0;
+            all = 0;
+            for (int y = y0; y < y1; y++)
+            {
+                int sy = (int)Math.Floor(view.Y + (y + 0.5) / zoom);
+                for (int x = x0; x < x1; x++)
+                {
+                    int sx = (int)Math.Floor(view.X + (x + 0.5) / zoom);
+                    long i = ((long)sy * w + sx) * 4;
+                    int got = shot.Px[y * shot.W + x];
+                    all++;
+                    if (((got >> 16) & 255) == px[i + 2] && ((got >> 8) & 255) == px[i + 1] && (got & 255) == px[i]) same++;
+                }
+            }
+            return all == 0 ? 0 : (double)same / all;
+        }
+
+        static bool IsRed(int argb)
+        {
+            return ((argb >> 16) & 255) > 200 && ((argb >> 8) & 255) < 110 && (argb & 255) < 110;
         }
 
         /// 설명 풍선이 달린 단추들(보이는 것만)
