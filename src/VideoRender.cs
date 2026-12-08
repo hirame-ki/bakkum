@@ -344,21 +344,32 @@ namespace Bakkum
                 for (int x = x0; x < x1; x++, d += 4, sx += m11, sy += m12)
                 {
                     if (sx < cl || sx >= cr || sy < ct || sy >= cb) continue;
-                    double near = double.MaxValue;
+                    int soft = 256;
                     if (oval)
                     {
                         double u = (sx - ocx) / orx, v = (sy - ocy) / ory;
                         double uv = u * u + v * v;
                         if (uv > 1) continue;
-                        if (feather > 0) near = (1 - Math.Sqrt(uv)) * softR;
+                        if (feather > 0)
+                        {
+                            double q = (1 - Math.Sqrt(uv)) * softR / feather;
+                            if (q < 1)
+                            {
+                                soft = (int)(q * q * (3 - 2 * q) * 256);
+                                if (soft <= 0) continue;
+                            }
+                        }
                     }
-                    else if (feather > 0) near = Math.Min(Math.Min(sx - cl, cr - sx), Math.Min(sy - ct, cb - sy));
-                    int soft = 256;
-                    if (near < feather)
+                    else if (feather > 0)
                     {
-                        double q = near / feather;
-                        soft = (int)(q * q * (3 - 2 * q) * 256);
-                        if (soft <= 0) continue;
+                        // 가로·세로를 따로 재어 곱한다(가까운 변 하나만 재면 모서리에 대각선 자국이 남는다)
+                        double qx = Math.Min(sx - cl, cr - sx) / feather, qy = Math.Min(sy - ct, cb - sy) / feather;
+                        if (qx < 1 || qy < 1)
+                        {
+                            double kx = qx >= 1 ? 1 : qx * qx * (3 - 2 * qx), ky = qy >= 1 ? 1 : qy * qy * (3 - 2 * qy);
+                            soft = (int)(kx * ky * 256);
+                            if (soft <= 0) continue;
+                        }
                     }
                     double fx = sx - 0.5, fy = sy - 0.5;
                     int ix = fx < 0 ? -1 : (int)fx, iy = fy < 0 ? -1 : (int)fy;
