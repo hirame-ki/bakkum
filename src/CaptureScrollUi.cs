@@ -106,7 +106,8 @@ namespace Bakkum
             bar.Stop = StopNow;
             bar.Cancel = Cancel;
             bar.ToggleMode = ToggleMode;
-            bar.Show(dip, screen.Dip);
+            bar.Show(dip, screen.Dip, screen.Scale);
+            Dpi.Put(frame, screen.Scale);
             frame.Show();
             bar.Set(auto ? "내려 가며 찍을게요" : "직접 내리며 찍을게요", "", "", auto, false);
             if (auto) AimCursor();
@@ -438,44 +439,50 @@ namespace Bakkum
             return b;
         }
 
-        /// 찍는 곳(part)과 그 모니터(screen)를 알려 주고 띄운다(둘 다 창 좌표)
-        public void Show(Rect partDip, Rect screenDip)
+        /// 찍는 곳(part)과 그 모니터(screen)를 알려 주고 띄운다(둘 다 그 모니터의 창 좌표, scale은 그 모니터의 배율)
+        public void Show(Rect partDip, Rect screenDip, double scale)
         {
             part = partDip;
             screen = screenDip;
+            screenScale = scale;
             Show();
         }
+
+        /// screen이 있는 모니터의 배율(창 좌표 한 점이 몇 픽셀인지)
+        double screenScale;
 
         /// 찍는 곳을 가리지 않는 자리: 바로 아래 → 위 → 오른쪽 → 왼쪽. 어디에도 자리가 없으면(화면 전체를 찍을 때) 오른쪽 아래 안쪽.
         void Place()
         {
-            double w = ActualWidth, h = ActualHeight;
+            double w = ActualWidth, h = ActualHeight, left, top;
             double x = Math.Max(screen.X, Math.Min(screen.Right - w, part.X + (part.Width - w) / 2));
             if (part.Bottom + h <= screen.Bottom - 40)
             {
-                Left = x;
-                Top = part.Bottom + 2;
+                left = x;
+                top = part.Bottom + 2;
             }
             else if (part.Top - h >= screen.Top)
             {
-                Left = x;
-                Top = part.Top - h - 2;
+                left = x;
+                top = part.Top - h - 2;
             }
             else if (part.Right + w <= screen.Right)
             {
-                Left = part.Right + 2;
-                Top = Math.Max(screen.Y, Math.Min(screen.Bottom - h, part.Bottom - h));
+                left = part.Right + 2;
+                top = Math.Max(screen.Y, Math.Min(screen.Bottom - h, part.Bottom - h));
             }
             else if (part.X - w >= screen.X)
             {
-                Left = part.X - w - 2;
-                Top = Math.Max(screen.Y, Math.Min(screen.Bottom - h, part.Bottom - h));
+                left = part.X - w - 2;
+                top = Math.Max(screen.Y, Math.Min(screen.Bottom - h, part.Bottom - h));
             }
             else
             {
-                Left = Math.Max(screen.X, part.Right - w - 8);
-                Top = Math.Max(screen.Y, part.Bottom - h - 48);
+                left = Math.Max(screen.X, part.Right - w - 8);
+                top = Math.Max(screen.Y, part.Bottom - h - 48);
             }
+            // 막대는 화면 밖에서 만들어져 그곳의 배율을 갖고 있을 수 있다. 찍는 모니터의 배율로 셈한 자리를 픽셀로 놓는다.
+            Dpi.SetPlace(this, left, top, screenScale);
         }
 
         /// state: 지금 하는 일 · size: "가로 × 세로" · hint: 아래 한 줄 · auto: 저절로 내리는 중인지 · busy: 이어 붙이는 중(단추를 쉰다)

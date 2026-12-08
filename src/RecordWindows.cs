@@ -106,7 +106,7 @@ namespace Bakkum
             try
             {
                 Box real = ScreenArea.MonitorUnderCursor();
-                Rect place = ScreenArea.MonitorDip();
+                Rect place = ScreenArea.MonitorDip(out placeScale);
                 if (area != "area")
                 {
                     Arm(real, place, null, sound, cam);
@@ -126,6 +126,7 @@ namespace Bakkum
                     Rect p = part.Value;
                     Arm(BoxFor(real, p), place, new Rect(place.X + p.X * place.Width, place.Y + p.Y * place.Height, p.Width * place.Width, p.Height * place.Height), sound, cam);
                 };
+                Dpi.Put(picker, placeScale);
                 picker.Show();
                 picker.Activate();
             }
@@ -163,7 +164,7 @@ namespace Bakkum
             busy = true;
             try
             {
-                Rect place = PlaceOf(monitor);
+                Rect place = PlaceOf(monitor, out placeScale);
                 Arm(box, place, PartFor(monitor, place, box), sound, cam);
                 if (done != null) done(busy);
             }
@@ -175,12 +176,16 @@ namespace Bakkum
             }
         }
 
-        /// 그 모니터의 범위(WPF 창 좌표)
-        static Rect PlaceOf(Box monitor)
+        /// 녹화 창들(카운트다운·막대·테두리·웹캠)을 띄울 모니터의 배율. 0이면 모른다(시험·그림 확인: 창 좌표를 그대로 쓴다).
+        /// place(그 모니터의 창 좌표 범위)를 정할 때 같이 정한다.
+        static double placeScale;
+
+        /// 그 모니터의 범위(그 모니터의 WPF 창 좌표)와 배율
+        static Rect PlaceOf(Box monitor, out double scale)
         {
             var b = System.Windows.Forms.Screen.FromRectangle(monitor).Bounds;
-            double s = MenuWindow.DpiScale();
-            return new Rect(b.Left / s, b.Top / s, b.Width / s, b.Height / s);
+            scale = Dpi.At(b);
+            return new Rect(b.Left / scale, b.Top / scale, b.Width / scale, b.Height / scale);
         }
 
         /// 모니터(실제 픽셀 real, 창 좌표 place) 안의 실제 픽셀 영역 box → 창 좌표(녹화 테두리·막대를 놓을 자리)
@@ -211,6 +216,7 @@ namespace Bakkum
         internal static void ArmForTest(Box box, Rect place, Rect? part)
         {
             busy = true;
+            placeScale = 0;
             Arm(box, place, part, "none", TestCam != null ? "cam" : "none");
         }
 
@@ -357,12 +363,13 @@ namespace Bakkum
                 }
                 Launch(made, path, place, part);
             };
+            Dpi.Put(count, placeScale);
             count.Show();
             var real = camGrabber as CamGrabber;
             if (real != null)
             {
                 // 3·2·1 동안에도 얼굴이 보이게(웹캠이 켜지는 데 1초쯤 걸린다)
-                bubble = new CamBubble(real, place);
+                bubble = new CamBubble(real, place) { PlaceScale = placeScale };
                 bubble.Show();
             }
         }
@@ -403,11 +410,12 @@ namespace Bakkum
                     DiscardCam();
                 }
             }
-            bar = new RecordBar(made, place, part, false);
+            bar = new RecordBar(made, place, part, false) { PlaceScale = placeScale };
             bar.Show();
             if (part != null)
             {
                 frame = new AreaFrame(part.Value);
+                Dpi.Put(frame, placeScale);
                 frame.Show();
             }
         }
@@ -1113,18 +1121,24 @@ namespace Bakkum
             return t.TotalHours >= 1 ? ((int)t.TotalHours) + ":" + t.Minutes.ToString("00") + ":" + t.Seconds.ToString("00") : t.Minutes.ToString("00") + ":" + t.Seconds.ToString("00");
         }
 
+        /// place가 있는 모니터의 배율. 0이면 모른다(창 좌표를 그대로 쓴다).
+        public double PlaceScale;
+
         void Place(Rect place, Rect? part)
         {
             double w = ActualWidth, h = ActualHeight;
-            Left = place.X + (place.Width - w) / 2;
-            Top = place.Y;
-            if (part == null) return;
-            // 영역을 골랐으면 그 바로 아래(자리가 없으면 위)에 둔다.
-            Rect r = part.Value;
-            Left = Math.Max(place.X, Math.Min(place.Right - w, r.X + (r.Width - w) / 2));
-            if (r.Bottom + h <= place.Bottom - 40) Top = r.Bottom + 2;
-            else if (r.Top - h >= place.Top) Top = r.Top - h - 2;
-            else Top = r.Top;
+            double left = place.X + (place.Width - w) / 2, top = place.Y;
+            if (part != null)
+            {
+                // 영역을 골랐으면 그 바로 아래(자리가 없으면 위)에 둔다.
+                Rect r = part.Value;
+                left = Math.Max(place.X, Math.Min(place.Right - w, r.X + (r.Width - w) / 2));
+                if (r.Bottom + h <= place.Bottom - 40) top = r.Bottom + 2;
+                else if (r.Top - h >= place.Top) top = r.Top - h - 2;
+                else top = r.Top;
+            }
+            // 막대는 화면 밖에서 만들어져 그곳의 배율을 갖고 있을 수 있다. 녹화하는 모니터의 배율로 셈한 자리를 픽셀로 놓는다.
+            Dpi.SetPlace(this, left, top, PlaceScale);
         }
 
         void Blink(bool on)

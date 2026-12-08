@@ -126,6 +126,12 @@ namespace Bakkum
         readonly double winW, winH;
         readonly bool preview;
         readonly Stage stage;
+        /// 창 내용의 뿌리. 창 안 좌표(마우스 자리·그리는 자리)는 모두 이 뿌리 기준이고, 크기는 winW × winH다.
+        readonly Grid root;
+        /// 모니터별 배율 창으로 떴는지(배율이 주 화면과 다른 모니터)
+        bool sharp;
+        /// 시험용: 포커스를 가져오지 않고 띄운다
+        bool quietForTest;
         CapInk ink;
         /// 쓰는 중인 글자 칸(T)과 그 칸을 얹는 판(그림 픽셀 좌표를 보이는 배율로)
         TextBox textBox;
@@ -193,7 +199,7 @@ namespace Bakkum
             {
                 z = new CaptureZoom(sc, sc.ToDip(desk.Cursor), mode, s.CaptureZoomStart, s.CaptureZoomSmooth, s.CaptureZoomSoft, false);
                 current = z;
-                z.Show();
+                z.Open();
                 z.Activate();
                 z.Focus();
             }
@@ -214,7 +220,7 @@ namespace Bakkum
         /// 띄운 뒤 키를 받을 수 있는지(포커스). 못 얻었으면 한 번 더 앞으로 가져오고, 그래도 안 되면 한 번 눌러 달라고 알린다.
         internal void CheckFocus(bool active, bool retried)
         {
-            if (active || finished) return;
+            if (active || finished || quietForTest) return;
             if (!retried && !preview)
             {
                 Activate();
@@ -297,6 +303,12 @@ namespace Bakkum
             return new CaptureZoom(sc, mouseDip, mode, start, smooth, true, false);
         }
 
+        /// 시험용: soft(확대한 그림을 부드럽게)까지 정해서 만든다
+        internal static CaptureZoom ForTest(CaptureScreen sc, Point mouseDip, string mode, double start, bool smooth, bool soft)
+        {
+            return new CaptureZoom(sc, mouseDip, mode, start, smooth, soft, false);
+        }
+
         CaptureZoom(CaptureScreen sc, Point mouseDip, string startMode, double start, bool smoothOn, bool softOn, bool forPreview)
         {
             screen = sc;
@@ -376,7 +388,7 @@ namespace Bakkum
                 Child = tagText
             };
             textLayer = new Canvas { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-            var root = new Grid();
+            root = new Grid();
             root.Children.Add(stage);
             root.Children.Add(textLayer);
             root.Children.Add(hint);
@@ -414,22 +426,23 @@ namespace Bakkum
                 };
                 again.Start();
             };
+            // 마우스 자리는 창이 아니라 뿌리 기준으로 읽는다: 모니터별 배율 창에서는 뿌리에 배율 맞춤이 걸려 창 기준 값과 다르다
             MouseMove += delegate (object s, MouseEventArgs e)
             {
-                MovedTo(e.GetPosition(this), e.LeftButton == MouseButtonState.Pressed);
+                MovedTo(e.GetPosition(root), e.LeftButton == MouseButtonState.Pressed);
                 KeepHintAway();
             };
             MouseLeftButtonDown += delegate (object s, MouseButtonEventArgs e)
             {
                 if (InText(e.OriginalSource)) return;
                 // Tab은 누르는 순간의 실제 키 상태로 본다(뗀 것을 놓쳐도 계속 동그라미가 되지 않게)
-                PressAt(e.GetPosition(this), Keyboard.Modifiers, Keyboard.IsKeyDown(Key.Tab));
+                PressAt(e.GetPosition(root), Keyboard.Modifiers, Keyboard.IsKeyDown(Key.Tab));
                 if (ink.Busy || pickDragging) CaptureMouse();
                 e.Handled = true;
             };
             MouseLeftButtonUp += delegate (object s, MouseButtonEventArgs e)
             {
-                ReleaseAt(e.GetPosition(this));
+                ReleaseAt(e.GetPosition(root));
                 if (IsMouseCaptured) ReleaseMouseCapture();
                 e.Handled = true;
             };
@@ -480,6 +493,53 @@ namespace Bakkum
                 StopGlide();
                 if (current == this) current = null;
             };
+        }
+
+        /// 창을 띄운다. 배율이 주 화면과 다른 모니터에서는 모니터별 배율 창으로 만들어, 얼린 그림이 흐려지지 않고 1배일 때 픽셀 그대로 보이게 한다.
+        /// 그때 창의 Width·Height는 주 화면 배율 기준 값으로 바뀌므로, 창 안 셈에는 늘 winW·winH를 쓴다.
+        internal void Open()
+        {
+            sharp = SharpWindow.Fill(this, root, screen);
+            if (sharp) HookMenus();
+            Show();
+        }
+
+        static bool menusHooked;
+
+        /// 글자 칸의 오른쪽 클릭 메뉴(잘라내기·복사·붙여넣기)는 WPF가 속에서 만들어 따로 뜨는 창으로 연다.
+        /// 모니터별 배율 창에서는 그런 창의 자리 셈이 어긋나므로, 메뉴가 열리는 순간 자리를 직접 정해 준다.
+        /// '열렸다'는 일은 창까지 올라오지 않아 메뉴 종류에 건다(한 번만 걸고, 모니터별 배율로 뜬 화면 확대 창의 메뉴만 손댄다).
+        static void HookMenus()
+        {
+            if (menusHooked) return;
+            menusHooked = true;
+            EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent, new RoutedEventHandler(MenuOpened));
+        }
+
+        static void MenuOpened(object s, RoutedEventArgs e)
+        {
+            var cm = s as ContextMenu;
+            var target = cm == null ? null : cm.PlacementTarget;
+            var z = target == null ? null : Window.GetWindow(target) as CaptureZoom;
+            if (z == null || !z.sharp) return;
+            bool? forced = z.MenuByKeyForTest;
+            bool byKey = forced != null ? forced.Value : InputManager.Current.MostRecentInputDevice is KeyboardDevice;
+            z.PlaceMenu(cm, byKey);
+        }
+
+        /// 메뉴 자리: 마우스로 열었으면 마우스 자리, 키(Shift+F10·메뉴 키)로 열었으면 글자 칸의 깜박이는 자리 바로 아래
+        void PlaceMenu(ContextMenu cm, bool byKey)
+        {
+            Point at = screen.ToDip(CaptureDesk.CursorNow());
+            var tb = textBox;
+            if (byKey && tb != null)
+            {
+                Rect c = tb.GetRectFromCharacterIndex(tb.CaretIndex);
+                at = tb.TranslatePoint(c.IsEmpty ? new Point(0, tb.ActualHeight) : c.BottomLeft, root);
+            }
+            cm.Placement = System.Windows.Controls.Primitives.PlacementMode.Absolute;
+            cm.HorizontalOffset = screen.Dip.X + at.X;
+            cm.VerticalOffset = screen.Dip.Y + at.Y;
         }
 
         CapInk NewInk()
@@ -1196,6 +1256,31 @@ namespace Bakkum
         }
 
         // ── 시험용 ──
+
+        /// 모니터별 배율 창으로 떴는지
+        internal bool SharpForTest
+        {
+            get { return sharp; }
+        }
+
+        /// 글자 칸의 메뉴를 키로 연 것(true)·마우스로 연 것(false)으로 친다(정하지 않으면 마지막에 쓴 입력 장치로 안다)
+        internal bool? MenuByKeyForTest;
+
+        /// 포커스를 빼앗지 않고 진짜 화면에 띄운다(얼린 그림이 화면에 픽셀 그대로 깔리는지 볼 때)
+        internal void OpenQuietlyForTest()
+        {
+            quietForTest = true;
+            ShowActivated = false;
+            Open();
+        }
+
+        /// 창의 실제 픽셀 한 점(창 왼쪽 위에서 잰 값)이 뿌리 기준으로 어디인지. 마우스 일이 자리를 읽는 것과 같은 셈이다.
+        internal Point RootPointForTest(Point clientPixel)
+        {
+            var src = PresentationSource.FromVisual(this);
+            Point p = src.CompositionTarget.TransformFromDevice.Transform(clientPixel);
+            return TranslatePoint(p, root);
+        }
 
         internal string ModeForTest
         {

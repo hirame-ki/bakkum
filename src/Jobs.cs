@@ -470,7 +470,7 @@ namespace Bakkum
 
         static void Reflow()
         {
-            var wa = SystemParameters.WorkArea;
+            var wa = Dpi.PrimaryWorkArea;
             double y = wa.Bottom;
             foreach (var t in Shown)
             {

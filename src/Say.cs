@@ -330,6 +330,8 @@ namespace Bakkum
         readonly Action settingsChanged;
         List<string> phrases;
         Rect work;
+        /// work가 있는 모니터의 배율(창 좌표 한 점이 몇 픽셀인지)
+        double workScale;
         /// 누른 차례. 새로 누르면 앞에서 만들던 소리는 버린다. 미리 만들기도 차례가 바뀌면 멈춘다.
         int ticket, prepareTicket;
         /// 지금 말하는(또는 소리를 만드는) 문장
@@ -374,6 +376,7 @@ namespace Bakkum
                 current = w;
                 // 자동 시험에서는 화면 밖에 띄우고 포커스를 가져가지 않는다
                 w.ShowActivated = !Cli.Active;
+                Dpi.Put(w, w.workScale);
                 w.Show();
                 if (!Cli.Active) w.Activate();
             }
@@ -424,7 +427,7 @@ namespace Bakkum
             Theme.Polish(this);
             try { Icon = App.WindowIcon; } catch { }
 
-            work = MouseWork();
+            work = WorkAt(MenuWindow.CursorPx(), out workScale);
             phrases = SayList.Get(AppSettings.Current);
 
             var stack = new StackPanel();
@@ -590,25 +593,22 @@ namespace Bakkum
             return new Point(at.X, Math.Round(y));
         }
 
-        /// 마우스가 있는 모니터의 작업 영역(화면 점)
-        static Rect MouseWork()
-        {
-            return WorkAt(MenuWindow.CursorPx());
-        }
-
-        /// 창 왼쪽 위가 있는 모니터의 작업 영역(화면 점)
+        /// 창 왼쪽 위가 있는 모니터의 작업 영역(이 창의 좌표: 창이 있는 모니터의 배율로 나눈 픽셀)
         Rect WorkHere()
         {
-            double s = MenuWindow.DpiScale();
-            return WorkAt(new System.Drawing.Point((int)((Left + 20) * s), (int)((Top + 20) * s)));
+            double s = Dpi.Of(this), there;
+            return WorkAt(new System.Drawing.Point((int)((Left + 20) * s), (int)((Top + 20) * s)), out there);
         }
 
-        static Rect WorkAt(System.Drawing.Point px)
+        /// 실제 픽셀 한 점이 있는 모니터의 작업 영역(그 모니터의 창 좌표)과 그 모니터의 배율
+        static Rect WorkAt(System.Drawing.Point px, out double scale)
         {
-            if (ScreenForTest != null) return ScreenForTest.Value;
-            double s = MenuWindow.DpiScale();
-            var wa = System.Windows.Forms.Screen.FromPoint(px).WorkingArea;
-            return new Rect(wa.Left / s, wa.Top / s, wa.Width / s, wa.Height / s);
+            if (ScreenForTest != null)
+            {
+                scale = Dpi.At(px);
+                return ScreenForTest.Value;
+            }
+            return Dpi.WorkAreaAt(px, out scale);
         }
 
         // ── 문장 단추 ──

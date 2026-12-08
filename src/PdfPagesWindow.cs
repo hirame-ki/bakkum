@@ -89,7 +89,7 @@ namespace Bakkum
             this.files = files;
             this.preview = preview;
             Title = "쪽 편집 · " + AppInfo.Name;
-            var wa = SystemParameters.WorkArea;
+            var wa = Dpi.PrimaryWorkArea;
             // 작은 화면에서도 창이 화면 밖으로 나가지 않게 가장 작은 크기를 작업 영역에 맞춘다
             MinWidth = Math.Min(760, wa.Width);
             MinHeight = Math.Min(560, wa.Height);

@@ -735,7 +735,7 @@ namespace Bakkum
             SourceInitialized += delegate { ScreenArea.Float(this, false); };
             Loaded += delegate
             {
-                var area = SystemParameters.WorkArea;
+                var area = Dpi.PrimaryWorkArea;
                 Left = area.Right - ActualWidth - 8;
                 Top = area.Bottom - ActualHeight - 8;
                 timer.Start();

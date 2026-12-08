@@ -25,7 +25,7 @@ namespace Bakkum
             Title = "뽑은 글자 · " + AppInfo.Name;
             Theme.Polish(this);
             try { Icon = App.WindowIcon; } catch { }
-            Rect wa = SystemParameters.WorkArea;
+            Rect wa = Dpi.PrimaryWorkArea;
             Width = Math.Min(620, wa.Width);
             Height = Math.Min(520, wa.Height);
             MinWidth = Math.Min(420, wa.Width);

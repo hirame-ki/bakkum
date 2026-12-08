@@ -212,9 +212,7 @@ namespace Bakkum
                 if (found.Count == 0) throw new UserFacingException("화면을 찾지 못했어요.");
                 foreach (var sc in found)
                 {
-                    var f = forms.FirstOrDefault(x => string.Equals(x.DeviceName, sc.Device, StringComparison.OrdinalIgnoreCase));
-                    var b = f != null ? f.Bounds : sc.Real;
-                    sc.Dip = new Rect(b.Left / s, b.Top / s, b.Width / s, b.Height / s);
+                    sc.Dip = DipFor(sc, forms, s);
                     sc.Pixels = Shoot(sc.Real, cursor);
                     desk.Screens.Add(sc);
                 }
@@ -257,13 +255,19 @@ namespace Bakkum
             {
                 ScreenArea.Back(old);
             }
-            foreach (var sc in found)
-            {
-                var f = forms.FirstOrDefault(x => string.Equals(x.DeviceName, sc.Device, StringComparison.OrdinalIgnoreCase));
-                var b = f != null ? f.Bounds : sc.Real;
-                sc.Dip = new Rect(b.Left / s, b.Top / s, b.Width / s, b.Height / s);
-            }
+            foreach (var sc in found) sc.Dip = DipFor(sc, forms, s);
             return found;
+        }
+
+        /// 모니터의 창 좌표 범위.
+        /// 모니터별 배율로 돌 때: 실제 픽셀을 그 모니터의 배율로 나눈 값(그 모니터에 뜬 창의 Left·Top이 바로 이 값이다).
+        /// 주 화면 배율 하나로 돌 때: 이 프로세스가 보는 범위(배율이 다른 모니터는 윈도우가 늘여 보여 준다)를 주 화면 배율로 나눈 값.
+        static Rect DipFor(CaptureScreen sc, System.Windows.Forms.Screen[] forms, double s)
+        {
+            if (DpiMode.PerMonitor) return Bakkum.Dpi.ToDip(sc.Real, Bakkum.Dpi.At(sc.Real));
+            var f = forms.FirstOrDefault(x => string.Equals(x.DeviceName, sc.Device, StringComparison.OrdinalIgnoreCase));
+            var b = f != null ? f.Bounds : sc.Real;
+            return new Rect(b.Left / s, b.Top / s, b.Width / s, b.Height / s);
         }
 
         /// 실제 픽셀의 한 곳이 창 좌표로 어디인지. 그 곳의 가운데가 있는 모니터로 셈하고, 그 모니터의 배율과 범위(창 좌표)도 알려 준다.
@@ -271,7 +275,7 @@ namespace Bakkum
         {
             var screens = Layout();
             scale = MenuWindow.DpiScale();
-            screenDip = SystemParameters.WorkArea;
+            screenDip = Dpi.PrimaryWorkArea;
             if (screens.Count == 0) return new Rect(real.X / scale, real.Y / scale, real.Width / scale, real.Height / scale);
             double cx = real.X + real.Width / 2.0, cy = real.Y + real.Height / 2.0;
             CaptureScreen at = null;
@@ -772,7 +776,9 @@ namespace Bakkum
     }
 
     /// 배율이 주 화면과 다른 모니터에서 창을 픽셀 그대로 띄우는 일.
-    /// 바꿈은 주 화면 배율 하나로 그리는 프로그램이라, 배율이 다른 모니터에 뜬 창은 윈도우가 통째로 늘이거나 줄여 보여 준다.
+    /// 프로그램이 모니터별 배율로 돌면(DpiMode.PerMonitor, 보통의 경우) WPF가 그 모니터 배율로 직접 그리므로 창을 픽셀 자리에 놓기만 한다.
+    /// 아래는 그렇게 돌지 못할 때(옛 윈도우, 시험)의 길이다.
+    /// 주 화면 배율 하나로 그리는 프로그램에서는, 배율이 다른 모니터에 뜬 창을 윈도우가 통째로 늘이거나 줄여 보여 준다.
     /// 얼린 화면을 그렇게 띄우면 글자가 뭉개진다(주 화면 125%·옆 모니터 100%에서 1픽셀 무늬의 57%가 달라졌다).
     /// 그 모니터에 뜨는 창만 '모니터별 배율 창'으로 만들면 윈도우가 손대지 않는다.
     /// 근거: Microsoft Learn의 Mixed-Mode DPI Scaling and DPI-aware APIs(SetThreadDpiAwarenessContext로 창마다 방식을 정한다).
@@ -789,15 +795,53 @@ namespace Bakkum
             return Math.Abs(sc.Dip.Width * s - sc.Real.Width) > 1.5 || Math.Abs(sc.Dip.Height * s - sc.Real.Height) > 1.5;
         }
 
+        /// WPF가 이 창을 이 모니터의 배율로 그리면 맞춤이 필요 없다(k = 1, false). 다른 배율로 그리면 내용(layer)을 맞춰 주고 true.
+        static bool Fit(Window w, FrameworkElement layer, CaptureScreen sc)
+        {
+            double k = sc.Real.Width / (sc.Dip.Width * Bakkum.Dpi.Of(w));
+            if (Math.Abs(k - 1) < 0.002)
+            {
+                if (layer.LayoutTransform != Transform.Identity) layer.LayoutTransform = Transform.Identity;
+                return false;
+            }
+            Log.Write("모니터별 배율 창인데 그리는 배율이 달라 내용을 맞춤: " + k.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+            var fit = new ScaleTransform(k, k);
+            fit.Freeze();
+            layer.LayoutTransform = fit;
+            return true;
+        }
+
         /// 아직 띄우지 않은 창 w를 모니터 sc에 실제 픽셀 그대로 가득 놓는다. layer는 창 내용의 뿌리이고, 그 안의 좌표는 지금처럼 sc.Dip 크기를 쓴다.
         /// 모니터별 배율 창으로 만들었으면 true(layer에 배율 맞춤을 걸어 둔다). 필요 없거나 할 수 없으면 창을 그대로 두고 false.
         public static bool Fill(Window w, FrameworkElement layer, CaptureScreen sc)
         {
-            if (!Needed(sc)) return false;
             if (PresentationSource.FromVisual(w) != null) return false;
+            IntPtr h = IntPtr.Zero;
+            if (DpiMode.PerMonitor)
+            {
+                // 모니터가 여럿이면 어느 모니터든 픽셀로 놓는다(창 좌표만으로는 모니터를 헷갈릴 수 있는 배치가 있다: Dpi.Put의 설명)
+                if (!Needed(sc) && CaptureDesk.Layout().Count < 2) return false;
+                // 창에 적힌 자리(sc.Dip)는 이 모니터의 배율로 나눈 픽셀이라 WPF가 이 모니터에 만든다. 만든 뒤 픽셀로 한 번 더 맞춘다.
+                h = new WindowInteropHelper(w).EnsureHandle();
+                Bakkum.Dpi.Place(h, sc.Real.X, sc.Real.Y, sc.Real.Width, sc.Real.Height);
+                // 이 창은 늘 이 모니터를 가득 덮는다. 창의 배율이 나중에 바뀌면(숨은 창이 띄우는 순간에야 그 모니터의 배율을 받는 경우)
+                // WPF가 창 크기를 다시 잡으므로, 자리와 내용 맞춤을 다시 잡는다. 띄우기 전에는 Window.DpiChanged가 오지 않아 손잡이 쪽 알림을 듣는다.
+                var heard = HwndSource.FromHwnd(h);
+                if (heard != null) heard.DpiChanged += delegate
+                {
+                    w.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        IntPtr now = new WindowInteropHelper(w).Handle;
+                        if (now == IntPtr.Zero) return;
+                        Bakkum.Dpi.Place(now, sc.Real.X, sc.Real.Y, sc.Real.Width, sc.Real.Height);
+                        Fit(w, layer, sc);
+                    }));
+                };
+                return Fit(w, layer, sc);
+            }
+            if (!Needed(sc)) return false;
             double s = MenuWindow.DpiScale();
             double left = w.Left, top = w.Top, width = w.Width, height = w.Height;
-            IntPtr h = IntPtr.Zero;
             bool made = false;
             IntPtr old = ScreenArea.UseRealPixels();
             if (old == IntPtr.Zero) return false;

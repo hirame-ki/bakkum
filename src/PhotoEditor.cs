@@ -134,7 +134,7 @@ namespace Bakkum
             tool = start == "scan" ? "scan" : "redact";
             autoFace = start == "face";
             Title = "사진 손질 · " + AppInfo.Name;
-            var wa = SystemParameters.WorkArea;
+            var wa = Dpi.PrimaryWorkArea;
             // 작은 화면(작업 영역이 620보다 낮음)에서도 창이 화면 밖으로 나가지 않게
             MinWidth = Math.Min(880, wa.Width);
             MinHeight = Math.Min(620, wa.Height);
@@ -2289,7 +2289,7 @@ namespace Bakkum
             this.preview = preview;
             order = files.ToList();
             Title = "콜라주 · " + AppInfo.Name;
-            var wa = SystemParameters.WorkArea;
+            var wa = Dpi.PrimaryWorkArea;
             MinWidth = Math.Min(820, wa.Width);
             MinHeight = Math.Min(600, wa.Height);
             Width = Math.Max(MinWidth, Math.Min(1060, wa.Width * 0.92));

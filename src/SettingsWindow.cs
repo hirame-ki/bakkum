@@ -84,7 +84,7 @@ namespace Bakkum
         {
             Title = "설정 · " + AppInfo.Name;
             // 2026-11-10: 높이 880은 이 PC 작업 영역(816)보다 커서 제목 줄의 X가 화면 위로 숨었다. 화면 안에 들어오게 줄인다.
-            var area = SystemParameters.WorkArea;
+            var area = Dpi.PrimaryWorkArea;
             Width = Math.Max(640, Math.Min(900, area.Width - 40));
             Height = Math.Max(440, Math.Min(660, area.Height - 40));
             MinWidth = Math.Min(760, Width);

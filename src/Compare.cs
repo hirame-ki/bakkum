@@ -150,7 +150,7 @@ namespace Bakkum
             moves.Children.Add(pan);
             Title = "전후 비교 · " + AppInfo.Name;
             // 작은 화면(작업 영역이 700보다 낮음)에서도 창이 화면 밖으로 나가지 않게
-            var wa = SystemParameters.WorkArea;
+            var wa = Dpi.PrimaryWorkArea;
             Width = Math.Min(980, wa.Width);
             Height = Math.Min(700, wa.Height);
             MinWidth = Math.Min(640, wa.Width);

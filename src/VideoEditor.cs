@@ -88,7 +88,7 @@ namespace Bakkum
             this.demo = demo;
             project = p;
             Title = "영상 편집 · " + AppInfo.Name;
-            var wa = SystemParameters.WorkArea;
+            var wa = Dpi.PrimaryWorkArea;
             // 작은 화면(예: 1366×768에 125%, 1920×1080에 150%)에서는 작업 영역이 700보다 낮다.
             // 가장 작은 크기를 작업 영역에 맞춰야 아래 [내보내기]가 작업 표시줄 뒤로 숨지 않는다.
             MinWidth = Math.Min(1060, wa.Width);

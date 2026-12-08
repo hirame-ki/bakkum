@@ -548,6 +548,9 @@ namespace Bakkum
         readonly System.Windows.Shapes.Ellipse face;
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(66) };
 
+        /// place가 있는 모니터의 배율. 0이면 모른다(창 좌표를 그대로 쓴다).
+        public double PlaceScale;
+
         public CamBubble(CamGrabber grabber, Rect place)
         {
             cam = grabber;
@@ -618,8 +621,7 @@ namespace Bakkum
             };
             Loaded += delegate
             {
-                Left = place.X + place.Width - Width - 24;
-                Top = place.Y + place.Height - Height - 96;
+                Dpi.SetPlace(this, place.X + place.Width - Width - 24, place.Y + place.Height - Height - 96, PlaceScale);
                 timer.Start();
             };
             timer.Tick += delegate { Update(); };
@@ -654,7 +656,7 @@ namespace Bakkum
                 }
                 return true;
             });
-            var b = new CamBubble(g, SystemParameters.WorkArea);
+            var b = new CamBubble(g, Dpi.PrimaryWorkArea);
             b.Update();
             return b;
         }
