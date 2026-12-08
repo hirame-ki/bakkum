@@ -10,6 +10,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Box = System.Drawing.Rectangle;
@@ -767,6 +768,74 @@ namespace Bakkum
         {
             var w = TopAt(p);
             return w == null || w.Desktop ? "" : w.Title;
+        }
+    }
+
+    /// 배율이 주 화면과 다른 모니터에서 창을 픽셀 그대로 띄우는 일.
+    /// 바꿈은 주 화면 배율 하나로 그리는 프로그램이라, 배율이 다른 모니터에 뜬 창은 윈도우가 통째로 늘이거나 줄여 보여 준다.
+    /// 얼린 화면을 그렇게 띄우면 글자가 뭉개진다(주 화면 125%·옆 모니터 100%에서 1픽셀 무늬의 57%가 달라졌다).
+    /// 그 모니터에 뜨는 창만 '모니터별 배율 창'으로 만들면 윈도우가 손대지 않는다.
+    /// 근거: Microsoft Learn의 Mixed-Mode DPI Scaling and DPI-aware APIs(SetThreadDpiAwarenessContext로 창마다 방식을 정한다).
+    static class SharpWindow
+    {
+        [DllImport("user32.dll")] static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern int GetAwarenessFromDpiAwarenessContext(IntPtr context);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
+
+        /// 윈도우가 창을 늘이거나 줄여 보여 주는 모니터인가(창 좌표로 본 크기 × 배율이 실제 픽셀과 다르다)
+        public static bool Needed(CaptureScreen sc)
+        {
+            double s = MenuWindow.DpiScale();
+            return Math.Abs(sc.Dip.Width * s - sc.Real.Width) > 1.5 || Math.Abs(sc.Dip.Height * s - sc.Real.Height) > 1.5;
+        }
+
+        /// 아직 띄우지 않은 창 w를 모니터 sc에 실제 픽셀 그대로 가득 놓는다. layer는 창 내용의 뿌리이고, 그 안의 좌표는 지금처럼 sc.Dip 크기를 쓴다.
+        /// 모니터별 배율 창으로 만들었으면 true(layer에 배율 맞춤을 걸어 둔다). 필요 없거나 할 수 없으면 창을 그대로 두고 false.
+        public static bool Fill(Window w, FrameworkElement layer, CaptureScreen sc)
+        {
+            if (!Needed(sc)) return false;
+            if (PresentationSource.FromVisual(w) != null) return false;
+            double s = MenuWindow.DpiScale();
+            double left = w.Left, top = w.Top, width = w.Width, height = w.Height;
+            IntPtr h = IntPtr.Zero;
+            bool made = false;
+            IntPtr old = ScreenArea.UseRealPixels();
+            if (old == IntPtr.Zero) return false;
+            try
+            {
+                // 창 손잡이를 이 스레드가 '모니터별 배율'일 때 만들면 그 창은 끝까지 모니터별 배율 창이다
+                w.Left = sc.Real.X / s;
+                w.Top = sc.Real.Y / s;
+                w.Width = sc.Real.Width / s;
+                w.Height = sc.Real.Height / s;
+                h = new WindowInteropHelper(w).EnsureHandle();
+                made = GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(h)) == 2;
+                if (made) SetWindowPos(h, IntPtr.Zero, sc.Real.X, sc.Real.Y, sc.Real.Width, sc.Real.Height, 0x0014);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                made = false;
+            }
+            finally
+            {
+                ScreenArea.Back(old);
+            }
+            if (!made)
+            {
+                w.Left = left;
+                w.Top = top;
+                w.Width = width;
+                w.Height = height;
+                return false;
+            }
+            // 이 창 안에서는 WPF의 한 점이 주 화면 배율만큼의 픽셀이다. 내용을 모니터 배율로 맞춰 그리면 크기는 그대로이고 그림은 픽셀 그대로다.
+            var source = HwndSource.FromHwnd(h);
+            double drawn = source != null && source.CompositionTarget != null ? source.CompositionTarget.TransformToDevice.M11 : s;
+            double k = sc.Real.Width / (sc.Dip.Width * drawn);
+            var fit = new ScaleTransform(k, k);
+            fit.Freeze();
+            layer.LayoutTransform = fit;
+            return true;
         }
     }
 }
