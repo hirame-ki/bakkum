@@ -109,6 +109,7 @@ namespace Bakkum
                 timeline.Marks = null;
                 timeline.InvalidateVisual();
             }
+            PollMatte();
             if (stabText != null && tab == "look")
             {
                 var c = CurrentClip;

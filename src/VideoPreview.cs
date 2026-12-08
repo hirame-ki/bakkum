@@ -64,6 +64,15 @@ namespace Bakkum
             wakeVideo.Set();
         }
 
+        int redraw;
+
+        /// 내용은 그대로인데 그림이 달라졌을 때(뒤에서 계산하던 것이 끝났을 때) 지금 장면을 다시 그린다
+        public void Redraw()
+        {
+            Interlocked.Increment(ref redraw);
+            wakeVideo.Set();
+        }
+
         /// 보정 전 모습을 왼쪽 반에 나란히(null이면 끄기)
         public void Compare(VProject original)
         {
@@ -181,7 +190,7 @@ namespace Bakkum
         void VideoLoop()
         {
             VRenderer r = null, r2 = null;
-            int shownVer = -1, shownW = 0, shownH = 0;
+            int shownVer = -1, shownW = 0, shownH = 0, shownRedraw = 0;
             double shownT = -1;
             VProject shownBefore = null;
             try
@@ -240,7 +249,8 @@ namespace Bakkum
                     int w, h;
                     SizeFor(p, bw, bh, Light, out w, out h);
                     double frameDur = 1.0 / Math.Max(10, Math.Min(60, p.Fps));
-                    bool need = ver != shownVer || w != shownW || h != shownH || Math.Abs(t - shownT) >= frameDur * 0.5 || b != shownBefore;
+                    int wantRedraw = Volatile.Read(ref redraw);
+                    bool need = ver != shownVer || w != shownW || h != shownH || Math.Abs(t - shownT) >= frameDur * 0.5 || b != shownBefore || wantRedraw != shownRedraw;
                     if (!need)
                     {
                         if (isPlaying) Thread.Sleep(3);
@@ -295,6 +305,7 @@ namespace Bakkum
                     shownH = h;
                     shownT = t;
                     shownBefore = b;
+                    shownRedraw = wantRedraw;
                 }
             }
             catch (Exception ex)

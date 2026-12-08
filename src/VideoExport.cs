@@ -423,7 +423,7 @@ namespace Bakkum
             if (p.Clips.Count == 0) throw new UserFacingException("만들 영상이 없어요.");
             foreach (var f in p.Files().Distinct(StringComparer.OrdinalIgnoreCase))
                 if (!File.Exists(f)) throw new UserFacingException("원본 파일을 찾지 못했어요: " + Path.GetFileName(f));
-            Prepare(job, p, plan.Kind != "cover");
+            Prepare(job, p, plan.Kind != "cover", plan.Kind == "audio" ? null : plan);
             switch (plan.Kind)
             {
                 case "audio": Audio(job, p, plan); break;
@@ -432,8 +432,8 @@ namespace Bakkum
             }
         }
 
-        /// 소리 풀기·다듬기와 흔들림 재기를 먼저 끝낸다
-        static void Prepare(Job job, VProject p, bool sound)
+        /// 소리 풀기·다듬기, 흔들림 재기, 사람 찾기를 먼저 끝낸다
+        static void Prepare(Job job, VProject p, bool sound, VExportPlan picture)
         {
             Func<bool> stop = () => job.Cancelled;
             if (sound)
@@ -458,6 +458,37 @@ namespace Bakkum
                 double f = stab.Average(s => (double)VStab.Progress(s));
                 job.Report("흔들림 재는 중 " + Math.Round(f * 100) + "%", 0.1 * f);
                 Thread.Sleep(150);
+            }
+            if (picture != null) WaitCutout(job, p, picture.From, picture.Kind == "cover" ? picture.From : picture.To);
+        }
+
+        /// 사람만 남기기를 켠 작은 화면: 보여 줄 구간의 사람을 다 찾은 뒤에 그리기 시작한다(찾다 만 채로 내보내면 바탕이 섞여 나온다)
+        /// from~to: 내보내는 구간(편집 시각). 표지 그림은 그 한 장만.
+        static void WaitCutout(Job job, VProject p, double from, double to)
+        {
+            var wants = VMatte.WantsOf(p, from, to).Where(w => File.Exists(w.Path)).ToList();
+            if (wants.Count == 0) return;
+            if (!VMatte.ModelReady)
+                throw new UserFacingException("[사람만 남기기]에 쓸 사람 찾기 모델이 이 PC에 없어요. 작은 화면을 골라 [사람만 남기기]를 껐다 켜서 모델을 받은 뒤에 다시 내보내 주세요.");
+            var owner = new object();
+            VMatte.Retry();
+            VMatte.SetWants(owner, wants);
+            try
+            {
+                while (true)
+                {
+                    job.Check();
+                    string problem = wants.Select(w => VMatte.Problem(w.Path)).FirstOrDefault(x => x != null);
+                    if (problem != null) throw new UserFacingException("[사람만 남기기]를 마치지 못해 내보내지 않았어요. " + problem);
+                    if (wants.All(VMatte.Ready)) break;
+                    double f = wants.Average(w => VMatte.Progress(w));
+                    job.Report("사람 찾는 중 " + Math.Floor(f * 100) + "%" + VMatte.LeftText(wants.OrderBy(w => VMatte.Progress(w)).First()), 0.1 * f);
+                    Thread.Sleep(150);
+                }
+            }
+            finally
+            {
+                VMatte.SetWants(owner, null);
             }
         }
 

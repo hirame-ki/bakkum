@@ -25,6 +25,8 @@ namespace Bakkum
     sealed class CaptureModel
     {
         public string Id, File, Url, Sha256, Source, Origin, License;
+        /// 둘 곳(바꿈 자료 폴더 아래의 폴더 이름). 비우면 캡처 모델 폴더.
+        public string Dir;
         public long Size;
         /// 돌릴 때 메모리(어림, 2026-12-01 실측)
         public long Memory;
@@ -76,7 +78,7 @@ namespace Bakkum
 
         public static string PathOf(CaptureModel m)
         {
-            return Path.Combine(Folder, m.File);
+            return Path.Combine(m.Dir == null ? Folder : Path.Combine(AppInfo.CacheDir, m.Dir), m.File);
         }
 
         static string MarkOf(CaptureModel m)
@@ -180,8 +182,8 @@ namespace Bakkum
         static void PrepareNow(CaptureModel m, Action<string, double> report, Func<bool> stop)
         {
             if (Ready(m)) return;
-            Directory.CreateDirectory(Folder);
             string dst = PathOf(m), part = PartOf(m);
+            Directory.CreateDirectory(Path.GetDirectoryName(dst));
             // 파일은 온전한데 확인 표시만 없을 때(표시를 쓰기 전에 꺼졌을 때)
             if (File.Exists(dst) && new FileInfo(dst).Length == m.Size && WhisperModels.Sha256Of(dst) == m.Sha256)
             {
