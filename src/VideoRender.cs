@@ -307,7 +307,14 @@ namespace Bakkum
         /// blend: 겹치기 방식(BlendOf의 번호). feather: 가장자리에서 안쪽으로 옅어지는 폭(원본 픽셀, 0이면 끔). 타원이면 둘레에서, 아니면 네 변에서 잰다.
         public static void Place(byte[] src, int sw, int sh, Rect clip, byte[] dst, int dw, int dh, Matrix m, double opacity, bool oval, Keyer key, int blend, double feather)
         {
+            Place(src, sw, sh, clip, dst, dw, dh, m, opacity, oval, key, blend, feather, null, 0, 0);
+        }
+
+        /// matte: 남길 정도 판(mw×mh, 0 지움 ~ 255 남김, 사람만 남기기). 원본 그림 전체에 펴서 본다(크기가 달라도 된다). 없으면 null.
+        public static void Place(byte[] src, int sw, int sh, Rect clip, byte[] dst, int dw, int dh, Matrix m, double opacity, bool oval, Keyer key, int blend, double feather, byte[] matte, int mw, int mh)
+        {
             if (src == null || !m.HasInverse || opacity <= 0.002) return;
+            if (matte != null && (mw < 1 || mh < 1 || matte.Length < mw * mh)) matte = null;
             clip.Intersect(new Rect(0, 0, sw, sh));
             if (clip.IsEmpty || clip.Width < 0.5 || clip.Height < 0.5) return;
             var inv = m;
@@ -327,9 +334,11 @@ namespace Bakkum
             double softR = Math.Min(orx, ory);
             double m11 = inv.M11, m12 = inv.M12, m21 = inv.M21, m22 = inv.M22, ox = inv.OffsetX, oy = inv.OffsetY;
             int swm = sw - 1, shm = sh - 1;
+            double mkx = matte == null ? 0 : mw / (double)sw, mky = matte == null ? 0 : mh / (double)sh;
+            int mwm = mw - 1, mhm = mh - 1;
             // 돌리지 않은 그림(거의 모든 장면)은 빠른 길로: 크기까지 같으면 줄째 옮기고, 크기만 다르면 칸 자리를 미리 셈해 둔다.
             // 셈은 아래의 느린 길과 같아서 나오는 그림도 같다.
-            if (!SlowOnly && !oval && key == null && blend == 0 && feather <= 0 && m12 == 0 && m21 == 0 && m11 != 0 && m22 != 0)
+            if (!SlowOnly && !oval && key == null && matte == null && blend == 0 && feather <= 0 && m12 == 0 && m21 == 0 && m11 != 0 && m22 != 0)
             {
                 if (alpha >= 256 && PlaceCopy(src, sw, cl, ct, cr, cb, dst, dw, m11, m22, ox, oy, x0, x1, y0, y1)) return;
                 PlaceStraight(src, sw, sh, cl, ct, cr, cb, dst, dw, m11, m22, ox, oy, x0, x1, y0, y1, alpha);
@@ -370,6 +379,19 @@ namespace Bakkum
                             soft = (int)(kx * ky * 256);
                             if (soft <= 0) continue;
                         }
+                    }
+                    if (matte != null)
+                    {
+                        // 판의 이웃 네 칸을 섞어 읽는다(판이 그림보다 작아도 가장자리가 계단지지 않게). 다 지울 곳은 색을 읽기 전에 건너뛴다.
+                        double ux = sx * mkx - 0.5, uy = sy * mky - 0.5;
+                        int jx = ux < 0 ? -1 : (int)ux, jy = uy < 0 ? -1 : (int)uy;
+                        int bx = (int)((ux - jx) * 256), by = (int)((uy - jy) * 256);
+                        int x0m = jx < 0 ? 0 : jx > mwm ? mwm : jx, x1m = jx + 1 > mwm ? mwm : jx + 1 < 0 ? 0 : jx + 1;
+                        int y0m = jy < 0 ? 0 : jy > mhm ? mhm : jy, y1m = jy + 1 > mhm ? mhm : jy + 1 < 0 ? 0 : jy + 1;
+                        int keep = ((matte[y0m * mw + x0m] * (256 - bx) + matte[y0m * mw + x1m] * bx) * (256 - by) + (matte[y1m * mw + x0m] * (256 - bx) + matte[y1m * mw + x1m] * bx) * by + 32768) >> 16;
+                        if (keep <= 0) continue;
+                        if (keep < 255) soft = soft * keep / 255;
+                        if (soft <= 0) continue;
                     }
                     double fx = sx - 0.5, fy = sy - 0.5;
                     int ix = fx < 0 ? -1 : (int)fx, iy = fy < 0 ? -1 : (int)fy;
@@ -1881,8 +1903,8 @@ namespace Bakkum
         void Pip(VItem it, VAnim.State st, double t, byte[] dst)
         {
             if (string.IsNullOrEmpty(it.Path)) return;
-            byte[] frame;
-            int fw, fh, rot = 0;
+            byte[] frame, matte = null;
+            int fw, fh, rot = 0, mw = 0, mh = 0;
             if (VMedia.IsImage(it.Path))
             {
                 var pic = Pic(it.Path, (int)Math.Min(3000, it.W * W * 1.5 * Math.Max(1, st.Scale) + 64));
@@ -1909,6 +1931,8 @@ namespace Bakkum
                 if (frame == null) return;
                 fw = r.Width;
                 fh = r.Height;
+                // 사람만 남기기: 그 장에 계산해 둔 판(아직 없으면 바탕째 그린다. 내보내기는 다 계산한 뒤에 시작한다)
+                if (it.Cutout) matte = VMatte.At(it.Path, ft, out mw, out mh);
             }
             bool side = rot % 180 != 0;
             double ow = side ? fh : fw, oh = side ? fw : fh;
@@ -1936,7 +1960,7 @@ namespace Bakkum
             var clip = new Rect(a, b);
             var key = it.Chroma ? VPx.Keyer.For(it.ChromaRgb, it.ChromaTol) : null;
             double feather = Math.Max(0, Math.Min(0.5, it.Feather)) * Math.Min(clip.Width, clip.Height);
-            VPx.Place(frame, fw, fh, clip, dst, W, H, m, st.Opacity, it.Circle, key, VPx.BlendOf(it.Blend), feather);
+            VPx.Place(frame, fw, fh, clip, dst, W, H, m, st.Opacity, it.Circle, key, VPx.BlendOf(it.Blend), feather, matte, mw, mh);
         }
 
         public void Dispose()

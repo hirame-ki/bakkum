@@ -83,6 +83,13 @@ Additional terms under section 7 of the GNU GPL version 3:
    정해 둔 배포 파일만 받아 SHA-256으로 확인하고 이 PC 안에서만 돌립니다.
    받은 모델은 캡처 결과 창의 [더 보기]에서 지울 수 있고, 프로그램을 지울 때
    같이 지웁니다.
+ - 영상 편집의 사람만 남기기(고를 때만): Robust Video Matting(Shanchuan Lin 외,
+   PeterL1n/RobustVideoMatting, GNU General Public License v3.0)의
+   rvm_mobilenetv3_fp32.onnx. 처음 쓸 때 받는 곳·크기를 보여 주고 물어본 뒤,
+   GitHub의 정해 둔 배포 파일만 받아 SHA-256으로 확인하고 이 PC 안에서만
+   돌립니다(Robust Video Matting의 코드는 들어 있지 않습니다). 받은 모델과
+   계산해 둔 것은 작은 화면 설정 칸에서 지울 수 있고, 프로그램을 지울 때
+   같이 지웁니다.
  - AI 연결(고를 때만): ChatGPT(OpenAI 'Sign in with ChatGPT'), Claude Code,
    Google Gemini API, OpenRouter. 보낼 때마다 먼저 묻습니다.
 

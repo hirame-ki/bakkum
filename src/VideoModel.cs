@@ -406,11 +406,13 @@ namespace Bakkum
         public string Blend = "";
         /// 가장자리 부드럽게: 가장자리에서 안쪽으로 옅어지는 폭(보이는 화면의 짧은 변에 대한 비율, 0이면 끔, 0.5면 가운데까지)
         public double Feather;
+        /// 사람만 남기기: 초록 화면 없이 찍은 영상에서 사람만 남기고 바탕을 지운다(VMatte가 뒤에서 계산해 둔다)
+        public bool Cutout;
 
         /// 테두리를 그리지 않는 작은 화면(바탕을 지웠거나, 섞어 겹쳤거나, 가장자리를 흐린 것)
         public bool PipBare()
         {
-            return Chroma || Feather > 0.001 || !string.IsNullOrEmpty(Blend);
+            return Chroma || Cutout || Feather > 0.001 || !string.IsNullOrEmpty(Blend);
         }
 
         /// 사용자가 붙인 이름(내 꾸밈 저장용)

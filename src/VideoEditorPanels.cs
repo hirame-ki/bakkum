@@ -50,6 +50,7 @@ namespace Bakkum
                 panelRoot.Children.Clear();
                 sections.Clear();
                 proxyHint = null;
+                matteText = null;
                 switch (tab)
                 {
                     case "edit": PanelEdit(); break;
@@ -1968,6 +1969,27 @@ namespace Bakkum
                 Chips(new[] { "00B140", "0047BB" }, new[] { "초록 바탕", "파랑 바탕" }, it.ChromaRgb == 0x0047BB ? "0047BB" : "00B140", v => SetItem(null, x => x.ChromaRgb = Convert.ToUInt32(v, 16)));
                 SliderRow("지우는 범위", 0.1, 0.7, it.ChromaTol, 0.01, Pct, v => SetItem("tol", x => x.ChromaTol = v));
             }
+            if (!VMedia.IsImage(it.Path))
+            {
+                Toggle("사람만 남기기", "초록 화면 없이 찍은 영상도 사람만 남기고 바탕을 지워요", it.Cutout, v =>
+                {
+                    if (v) StartCutout();
+                    else
+                    {
+                        SetItem(null, x => x.Cutout = false);
+                        RefreshPanel();
+                    }
+                });
+                if (it.Cutout)
+                {
+                    matteText = Theme.MetaLabel(MatteLine(it));
+                    matteText.TextWrapping = TextWrapping.Wrap;
+                    matteText.Margin = new Thickness(0, 4, 0, 0);
+                    panel.Children.Add(matteText);
+                }
+                long used = VMatte.UsedBytes();
+                if (used > 0) Act("받은 모델·찾아 둔 것 지우기 (" + WhisperModels.Words(used) + ")", "Quiet", DeleteMatte);
+            }
             Label("겹치기", "겹치기");
             Chips(BlendIds, BlendNames, VPx.BlendOf(it.Blend) == 0 ? "" : it.Blend, v =>
             {
@@ -1976,6 +1998,140 @@ namespace Bakkum
             });
             Hint(BlendHelp(it.Blend));
             SliderRow("가장자리 부드럽게", 0, 0.5, Math.Max(0, Math.Min(0.5, it.Feather)), 0.01, Pct, v => SetItem("feather", x => x.Feather = v));
+        }
+
+        // ── 사람만 남기기 ──
+
+        TextBlock matteText;
+        int matteSeen = -1;
+        bool matteWanted;
+
+        /// 스위치 아래 한 줄: 얼마나 찾았는지, 못 찾았으면 까닭
+        internal static string MatteLine(VItem it)
+        {
+            var w = VMatte.WantOf(it);
+            if (w == null) return "";
+            if (!VMatte.ModelReady) return "사람 찾기 모델이 이 PC에 없어서 바탕을 지우지 못하고 있어요. 스위치를 껐다 켜면 받을 수 있어요.";
+            string problem = VMatte.Problem(w.Path);
+            if (problem != null) return problem + " 스위치를 껐다 켜면 다시 해 봐요.";
+            if (VMatte.Ready(w)) return "사람을 다 찾았어요. 사람이 아닌 것(동물·물건)은 남지 않아요.";
+            return "사람을 찾는 중 " + Math.Floor(VMatte.Progress(w) * 100) + "%" + VMatte.LeftText(w) + " · 찾은 곳까지는 지금도 바탕이 지워져 보여요. 내보낼 때는 다 찾은 뒤에 시작해요.";
+        }
+
+        /// [사람만 남기기]를 켰을 때: 모델이 없으면 받는 곳·크기를 보여 주고 물은 뒤 받는다
+        void StartCutout()
+        {
+            var it = SelectedItem;
+            if (it == null) return;
+            string id = it.Id;
+            Action on = delegate
+            {
+                VMatte.Retry();
+                Select(id, true);
+                SetItem(null, x => x.Cutout = true);
+                RefreshPanel();
+                PollMatte();
+            };
+            if (VMatte.ModelReady)
+            {
+                on();
+                return;
+            }
+            if (busy)
+            {
+                SetStatus("하던 일(" + busyWhat + ")이 끝난 뒤에 다시 눌러 주세요.");
+                RefreshPanel();
+                return;
+            }
+            var m = VMatte.Model;
+            if (CaptureModels.AnswerForTest != null ? !CaptureModels.AnswerForTest(m) : Dialog.Ask(this, H, "cut", CaptureModels.AskTitle(m), VMatte.AskBody(), null, "그만두기", "받고 사람만 남기기") != 1)
+            {
+                RefreshPanel();
+                return;
+            }
+            RunBusy("사람 찾기 모델 받기", delegate (Action<string, double> report)
+            {
+                try
+                {
+                    CaptureModels.Prepare(m, report, () => busyCancel);
+                }
+                catch (UserFacingException ex)
+                {
+                    // 받기가 막혔을 때 할 일(허용할 주소 등)은 아래 상태 줄에 다 안 보여서 창으로도 알린다. [멈추기]를 눌렀으면 띄우지 않는다.
+                    if (busyCancel) throw;
+                    string msg = ex.Message;
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (windowOpen) Dialog.Ask(this, H, "cut", "사람 찾기 모델을 받지 못했어요", msg, null, "확인");
+                    }));
+                    throw;
+                }
+            }, delegate
+            {
+                if (project.FindItem(id) == null) return;
+                on();
+                SetStatus("사람 찾기 모델을 받았어요. 이제 영상에서 사람을 찾아요.");
+            });
+            // 다 받을 때까지 스위치는 꺼진 채로 둔다(멈추거나 받지 못하면 그대로 꺼져 있게)
+            RefreshPanel();
+        }
+
+        void DeleteMatte()
+        {
+            if (busy)
+            {
+                SetStatus("하던 일(" + busyWhat + ")이 끝난 뒤에 다시 눌러 주세요.");
+                return;
+            }
+            long used = VMatte.UsedBytes();
+            int on = project.Items.Count(i => VMatte.WantOf(i) != null);
+            string body = "사람 찾기 모델과 찾아 둔 것 " + WhisperModels.Words(used) + "를 이 PC에서 지워요. 다음에 [사람만 남기기]를 켤 때 다시 물어보고 받아요."
+                + (on > 0 ? "\n\n지금 [사람만 남기기]를 켜 둔 작은 화면 " + on + "개는 스위치가 꺼져요." : "");
+            if (Dialog.Ask(this, H, "trash", "받은 모델과 찾아 둔 것을 지울까요?", body, null, "그만두기", "지우기") != 1) return;
+            try
+            {
+                VMatte.SetWants(this, null);
+                matteWanted = false;
+                if (on > 0)
+                {
+                    Change(null, delegate
+                    {
+                        foreach (var x in project.Items) x.Cutout = false;
+                    });
+                }
+                VMatte.DeleteAll();
+                SetStatus("받은 모델과 찾아 둔 것을 지웠어요.");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("사람만 남기기: 지우기 실패 " + ex.GetType().Name);
+                SetStatus("지우지 못했어요. 잠시 뒤 다시 해 주세요.");
+            }
+            RefreshPanel();
+        }
+
+        /// 0.6초마다(Poll에서): 사람만 남기기를 켠 작은 화면이 보여 줄 구간을 일꾼에게 알리고, 새로 찾은 것이 있으면 미리 보기를 다시 그린다
+        void PollMatte()
+        {
+            var wants = VMatte.WantsOf(project);
+            if (wants.Count > 0 || matteWanted)
+            {
+                VMatte.SetWants(this, wants);
+                matteWanted = wants.Count > 0;
+            }
+            if (!matteWanted) return;
+            VMatte.Gentle = preview.Playing;
+            int now = VMatte.Serial;
+            if (now != matteSeen)
+            {
+                matteSeen = now;
+                preview.Redraw();
+            }
+            if (matteText != null)
+            {
+                var it = SelectedItem;
+                if (it != null && it.Cutout) matteText.Text = Theme.Keep(MatteLine(it));
+            }
         }
 
         internal static readonly string[] BlendIds = { "", "screen", "multiply", "add", "overlay" };

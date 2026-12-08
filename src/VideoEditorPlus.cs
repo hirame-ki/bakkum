@@ -725,6 +725,7 @@ namespace Bakkum
         internal double PanelOffsetForTest
         {
             get { return panelScroll.VerticalOffset; }
+            set { panelScroll.ScrollToVerticalOffset(value); }
         }
 
         /// 시험용: 고르기 창 바깥(창 안 아무 곳)을 누른 것처럼
@@ -891,6 +892,12 @@ namespace Bakkum
         internal void UndoForTest()
         {
             DoUndo();
+        }
+
+        /// 시험용: 0.6초마다 하는 일을 지금 한다
+        internal void PollForTest()
+        {
+            PollTeacher();
         }
 
         /// 시험용: 창 단축키(Esc 등)를 누른 것처럼

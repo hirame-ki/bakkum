@@ -133,6 +133,8 @@ namespace Bakkum
                 pollTimer.Stop();
                 autosaveTimer.Stop();
                 preview.Dispose();
+                VMatte.SetWants(this, null);
+                VMatte.Gentle = false;
                 // 자연스러운 목소리 엔진이 쥔 메모리(약 1GB)를 돌려준다(읽는 중이면 다 읽은 뒤에)
                 NaturalVoiceEngine.Release();
             };

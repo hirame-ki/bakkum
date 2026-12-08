@@ -13,6 +13,10 @@
 #   videoui (the video editor window only, shown off screen: + buttons, bottom buttons, the collapsible sections and
 #   jump row of the right panel, the blend modes and soft edge of the small picture, the speed curve; a quick subset of video,
 #   pictures are left in videojob),
+#   videomatte (the video editor's keep-only-the-person switch for the small picture: the mask math, the cache file,
+#   computing in the background, stop and resume, drawing, export and the panel run with a fake person finder on an
+#   invented video; the real model runs only when -Dir\video_matte\ holds rvm_mobilenetv3_fp32.onnx, on a person drawn
+#   on the spot. No internet),
 #   web (HTML slides as they look: invented slide decks shot with this PC's Edge or Chrome, no internet; a folder
 #   named web_extra in -Dir, if present, is also converted so real decks can be checked by eye),
 #   webdoc (HTML to PDF for ordinary web documents: printed by the browser with selectable text; a large deck file,
@@ -66,7 +70,7 @@
 #   runs the suites the old way (one scale for the whole program), which is what Bakkum falls back to on old Windows.
 # - The full output of each suite is saved as <Dir>\result_<suite>.txt (UTF-8).
 param(
-    [string[]]$Suites = @("video,record,proxyquick,phone,update,look,web,capture,draw,say,photocut"),
+    [string[]]$Suites = @("video,videomatte,record,proxyquick,phone,update,look,web,capture,draw,say,photocut"),
     [string]$Dir = "",
     [string]$Exe = "",
     [string]$Inner = "",
