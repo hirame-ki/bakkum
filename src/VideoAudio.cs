@@ -73,6 +73,72 @@ namespace Bakkum
             return o;
         }
 
+        /// WSOLA인데 빠르기가 자리마다 다르다(속도 곡선). speedAt: 넣은 소리의 몇 번째 칸에서의 빠르기. expect: 나올 길이(칸, 시간 셈으로 미리 안다).
+        public static float[] StretchVar(float[] x, int frames, Func<double, double> speedAt, int expect)
+        {
+            if (frames < 4 || expect < 1) return new float[Math.Max(0, expect) * 2];
+            const int N = 1920, Hs = N / 2, Tol = 576;
+            int outFrames = expect + N * 2;
+            var y = new float[outFrames * 2];
+            var norm = new float[outFrames];
+            var win = new float[N];
+            for (int i = 0; i < N; i++) win[i] = (float)(0.5 - 0.5 * Math.Cos(2 * Math.PI * i / N));
+            int last = 0;
+            double posA = 0;
+            int posS = 0;
+            bool first = true;
+            while (posS + N <= outFrames)
+            {
+                int target = (int)Math.Round(posA);
+                if (target >= frames) break;
+                int best = target;
+                if (!first)
+                {
+                    int natural = last + Hs;
+                    best = BestMatch(x, frames, natural, target, Tol, N / 2);
+                }
+                for (int i = 0; i < N; i++)
+                {
+                    int s = best + i;
+                    if (s < 0 || s >= frames) continue;
+                    float w = win[i];
+                    y[(posS + i) * 2] += x[s * 2] * w;
+                    y[(posS + i) * 2 + 1] += x[s * 2 + 1] * w;
+                    norm[posS + i] += w;
+                }
+                last = best;
+                first = false;
+                // 이 걸음이 지나는 자리의 가운데쯤 빠르기로 나아간다(걸음 처음 값만 쓰면 빠르기가 바뀌는 곳에서 시간이 조금씩 밀린다)
+                double v = Math.Max(0.02, speedAt(posA));
+                v = Math.Max(0.02, speedAt(posA + Hs * v * 0.5));
+                posA += Hs * v;
+                posS += Hs;
+            }
+            var o = new float[expect * 2];
+            for (int i = 0; i < expect; i++)
+            {
+                float n = norm[i];
+                if (n < 1e-3f) n = 1;
+                else if (n < 0.5f) n = 0.5f;
+                o[i * 2] = y[i * 2] / n;
+                o[i * 2 + 1] = y[i * 2 + 1] / n;
+            }
+            return o;
+        }
+
+        /// 자리마다 다른 빠르기와 목소리 높낮이(반음)를 함께
+        public static float[] SpeedPitchVar(float[] x, int frames, Func<double, double> speedAt, int expect, double semitones)
+        {
+            if (Math.Abs(semitones) < 0.01) return StretchVar(x, frames, speedAt, expect);
+            double pf = Math.Pow(2, semitones / 12.0);
+            var stretched = StretchVar(x, frames, f => speedAt(f) / pf, (int)Math.Round(expect * pf));
+            var y = Resample(stretched, stretched.Length / 2, pf);
+            if (y.Length == expect * 2) return y;
+            var o = new float[expect * 2];
+            Array.Copy(y, o, Math.Min(y.Length, o.Length));
+            return o;
+        }
+
         /// natural(이어질 자리)와 가장 닮은 target 근처 자리
         static int BestMatch(float[] x, int frames, int natural, int target, int tol, int len)
         {
@@ -388,12 +454,13 @@ namespace Bakkum
 
         public static bool Needs(VClip c)
         {
-            return c.Kind == "video" && (Math.Abs(c.Speed - 1) > 1e-3 || c.Reverse || Math.Abs(c.Pitch) > 0.01 || c.Denoise > 0.01);
+            return c.Kind == "video" && (Math.Abs(c.Speed - 1) > 1e-3 || c.Reverse || Math.Abs(c.Pitch) > 0.01 || c.Denoise > 0.01 || c.HasCurve);
         }
 
         public static string KeyOf(VClip c)
         {
-            return c.Path + "|" + c.In.ToString("F3") + "|" + c.Out.ToString("F3") + "|" + c.Speed.ToString("F3") + "|" + c.Reverse + "|" + c.Pitch.ToString("F1") + "|" + c.Denoise.ToString("F2");
+            return c.Path + "|" + c.In.ToString("F3") + "|" + c.Out.ToString("F3") + "|" + c.Speed.ToString("F3") + "|" + c.Reverse + "|" + c.Pitch.ToString("F1") + "|" + c.Denoise.ToString("F2")
+                + (c.HasCurve ? "|" + c.Curve + "|" + c.CurveA.ToString("F3") + "|" + c.CurveB.ToString("F3") : "");
         }
 
         /// 다듬은 소리(없으면 뒤에서 만들기 시작)
@@ -498,9 +565,31 @@ namespace Bakkum
                         }
                         if (noise != null) x = VDsp.Denoise(x, frames, noise, c.Denoise);
                         double speed = Math.Max(0.05, c.Speed);
-                        var y = VDsp.SpeedPitch(x, frames, speed, c.Pitch);
+                        float[] y;
+                        int from, len;
+                        if (c.HasCurve)
+                        {
+                            // 속도 곡선: 덩어리 안에서도 빠르기가 바뀐다. 길이는 영상과 같은 시간 셈으로 정한다
+                            // (조각 처음부터 이 덩어리 끝까지의 길이에서 지금까지 쓴 것을 빼서, 반올림이 쌓이지 않게).
+                            double r = VDsp.Rate;
+                            double head = s0 / r, tail1 = (s0 + segLen) / r;
+                            double upTo = c.Reverse ? c.TimeBetween(head, b / r) : c.TimeBetween(a / r, tail1);
+                            len = (int)Math.Max(1, Math.Round(upTo * r) - written);
+                            // 넣은 소리(앞뒤 여유 포함, 거꾸로면 뒤집은 것)의 칸 → 원본 시각
+                            long first = c0, lastF = c1;
+                            bool rev = c.Reverse;
+                            Func<double, double> speedAt = delegate (double at) { return c.RateAt((rev ? lastF - at : first + at) / r); };
+                            from = (int)Math.Round((rev ? c.TimeBetween(tail1, c1 / r) : c.TimeBetween(c0 / r, head)) * r);
+                            int all = (int)Math.Round(c.TimeBetween(c0 / r, c1 / r) * r);
+                            y = VDsp.SpeedPitchVar(x, frames, speedAt, Math.Max(all, from + len), c.Pitch);
+                        }
+                        else
+                        {
+                            y = VDsp.SpeedPitch(x, frames, speed, c.Pitch);
+                            from = (int)Math.Round(pre / speed);
+                            len = (int)Math.Round(segLen / speed);
+                        }
                         int yFrames = y.Length / 2;
-                        int from = (int)Math.Round(pre / speed), len = (int)Math.Round(segLen / speed);
                         from = Math.Max(0, Math.Min(yFrames, from));
                         len = Math.Max(0, Math.Min(yFrames - from, len));
                         // 덩어리 사이는 짧게 섞어 잇는다

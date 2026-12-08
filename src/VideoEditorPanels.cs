@@ -641,6 +641,14 @@ namespace Bakkum
                     SliderRow("빠르기", 0.1, 2.0, c.Speed, 0.1, Times, v => SetClipTimed("speed", x => x.Speed = Math.Round(v * 10) / 10));
                     Toggle("부드럽게 느리게", "느리게 할 때 앞뒤 장면을 섞어서 덜 끊겨 보여요", c.Smooth, v => SetClip(null, x => x.Smooth = v));
                     Toggle("거꾸로 재생", null, c.Reverse, v => SetClipTimed(null, x => x.Reverse = v));
+                    // 소제목은 새 구역을 여니, 이 조각의 다른 설정(위) 뒤에 둔다
+                    Label("속도 곡선");
+                    Chips(CurveIds, CurveNames, c.HasCurve ? c.Curve : "", v =>
+                    {
+                        SetClipTimed(null, x => x.SetCurve(v));
+                        RefreshPanel();
+                    });
+                    Hint(VCurve.Help(c.HasCurve ? c.Curve : ""));
                 }
                 else
                 {
@@ -687,6 +695,9 @@ namespace Bakkum
                 });
             }
         }
+
+        internal static readonly string[] CurveIds = new[] { "" }.Concat(VCurve.Ids).ToArray();
+        internal static readonly string[] CurveNames = new[] { "없음" }.Concat(VCurve.Names).ToArray();
 
         static string SpeedChip(double s)
         {

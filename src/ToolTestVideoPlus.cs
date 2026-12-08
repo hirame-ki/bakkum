@@ -224,6 +224,7 @@ namespace Bakkum
         {
             Cli.Print("[영상 편집 창: 줄 이름 옆 + ·아래 빈 곳 단추]");
             PipBlendChecks(moving);
+            SpeedCurveChecks(moving);
             VideoEditor w = null;
             try
             {
@@ -310,6 +311,220 @@ namespace Bakkum
                 for (int i = 0; i < n; i++) todo.Push(VisualTreeHelper.GetChild(d, i));
             }
             return found;
+        }
+
+        /// 다듬은 소리에서 [a, b]초의 크기(RMS)
+        static double ScLoud(VProcessed pr, double a, double b)
+        {
+            int n = Math.Max(1, (int)((b - a) * VDsp.Rate));
+            var buf = new float[n * 2];
+            pr.Mix((long)(a * VDsp.Rate), n, buf, 0, 1f);
+            double sum = 0;
+            for (int i = 0; i < buf.Length; i++) sum += buf[i] * buf[i];
+            return Math.Sqrt(sum / buf.Length);
+        }
+
+        static VProcessed ScWait(VClip c)
+        {
+            var pr = VAudioProc.Get(c);
+            var clock = Stopwatch.StartNew();
+            while (!pr.Ready && !pr.Failed && clock.ElapsedMilliseconds < 30000) Thread.Sleep(20);
+            return pr;
+        }
+
+        /// 속도 곡선: 시간 셈(길이·오가기·거꾸로), 나누기·다듬기에서 빠르기가 그대로인지, 저장, 소리 길이와 자리, 설정 칸
+        static void SpeedCurveChecks(string moving)
+        {
+            Cli.Print("[속도 곡선]");
+            VideoEditor w = null;
+            try
+            {
+                // 곡선이 없으면 예전 셈 그대로
+                var plain = new VClip { Path = moving, In = 0.5, Out = 4, Speed = 1.5 };
+                double pl;
+                bool plOk = plain.LocalOf(2.0, out pl);
+                Check("곡선이 없으면 예전 셈 그대로다(길이·원본 시각·거꾸로 셈)", !plain.HasCurve && plain.Length == 3.5 / 1.5 && plain.SourceAt(1) == 0.5 + 1 * 1.5 && plOk && pl == (2.0 - 0.5) / 1.5 && plain.TimeBetween(0.5, 4) == 3.5 / 1.5 && plain.SourceFree(-0.2) == 0.5 - 0.2 * 1.5, plain.Length.ToString("0.####"));
+                var odd = new VClip { Path = moving, In = 0.5, Out = 4, Speed = 1.5, Curve = "없는곡선", CurveA = 0.5, CurveB = 4 };
+                Check("모르는 곡선 이름은 '없음'으로 본다", !odd.HasCurve && odd.Length == plain.Length, "");
+
+                // 모든 곡선 × 빠르기 × 거꾸로: 길이는 빠르기를 따라 적분한 값, 처음·끝은 원본의 처음·끝, 오가기가 맞고, 원본 시각이 한쪽으로만 흐른다
+                bool lenOk = true, endsOk = true, backOk = true, flowOk = true;
+                string worst = "";
+                foreach (string id in VCurve.Ids)
+                {
+                    foreach (double sp in new[] { 0.5, 1.0, 2.0 })
+                    {
+                        foreach (bool rev in new[] { false, true })
+                        {
+                            var c = new VClip { Path = moving, In = 0.4, Out = 4.6, Speed = sp, Reverse = rev };
+                            c.SetCurve(id);
+                            double want = 0;
+                            const int M = 20000;
+                            for (int i = 0; i < M; i++) want += (c.Out - c.In) / M / c.RateAt(c.In + (i + 0.5) * (c.Out - c.In) / M);
+                            if (Math.Abs(c.Length - want) > want * 0.002)
+                            {
+                                lenOk = false;
+                                worst = id + " " + sp + "배: " + c.Length.ToString("0.####") + " (적분 " + want.ToString("0.####") + ")";
+                            }
+                            double first = c.SourceAt(0), last = c.SourceAt(c.Length);
+                            if (Math.Abs(first - (rev ? c.Out : c.In)) > 1e-6 || Math.Abs(last - (rev ? c.In : c.Out)) > 1e-6) endsOk = false;
+                            double prev = first;
+                            for (int i = 1; i <= 200; i++)
+                            {
+                                double t = c.Length * i / 200, src = c.SourceAt(t), loc;
+                                if (rev ? src > prev + 1e-9 : src < prev - 1e-9) flowOk = false;
+                                prev = src;
+                                if (!c.LocalOf(src, out loc) || Math.Abs(loc - t) > 1e-6) backOk = false;
+                            }
+                        }
+                    }
+                }
+                Check("곡선의 길이는 자리마다의 빠르기로 원본을 훑은 시간과 같다(다섯 곡선 × 0.5·1·2배 × 거꾸로)", lenOk, worst);
+                Check("곡선을 걸어도 조각의 처음·끝은 원본의 처음·끝이다", endsOk, "");
+                Check("곡선: 지난 시간 → 원본 시각 → 지난 시간이 제자리로 돌아온다", backOk, "");
+                Check("곡선: 원본 시각이 뒤로 가지 않는다(거꾸로 재생이면 앞으로 가지 않는다)", flowOk, "");
+
+                // 곡선의 모양
+                var up = new VClip { Path = moving, In = 0, Out = 5 };
+                up.SetCurve("up");
+                var down = new VClip { Path = moving, In = 0, Out = 5 };
+                down.SetCurve("down");
+                var slow = new VClip { Path = moving, In = 0, Out = 5 };
+                slow.SetCurve("slowmid");
+                var fast = new VClip { Path = moving, In = 0, Out = 5 };
+                fast.SetCurve("fastmid");
+                var wave = new VClip { Path = moving, In = 0, Out = 5 };
+                wave.SetCurve("wave");
+                Check("점점 빠르게·점점 느리게: 처음과 끝의 빠르기가 반대다", up.RateAt(0) < 0.6 && up.RateAt(5) > 2.4 && down.RateAt(0) > 2.4 && down.RateAt(5) < 0.6 && up.RateAt(2.5) > up.RateAt(1) && down.RateAt(2.5) < down.RateAt(1), up.RateAt(0) + " → " + up.RateAt(5));
+                Check("가운데 느리게·가운데 빠르게: 가운데만 다르고 앞뒤는 같다", slow.RateAt(2.5) < 0.5 && slow.RateAt(0.5) == 2 && slow.RateAt(4.5) == 2 && fast.RateAt(2.5) > 2.9 && fast.RateAt(0.5) == 0.6 && fast.RateAt(4.5) == 0.6, slow.RateAt(2.5) + " · " + fast.RateAt(2.5));
+                Check("빨랐다 느렸다: 빠르게와 느리게가 두 번 되풀이된다", wave.RateAt(0) > 1.9 && wave.RateAt(1.25) < 0.6 && wave.RateAt(2.5) > 1.9 && wave.RateAt(3.75) < 0.6 && wave.RateAt(5) > 1.9, "");
+                Check("빠르기를 2배로 하면 곡선 걸린 조각의 길이가 반이 된다", Near(new Func<double>(delegate { var x = slow.Copy(); x.Speed = 2; return x.Length; })(), slow.Length / 2, 1e-9), "");
+                bool named = VCurve.Ids.Length == 5 && VCurve.Ids.All(x => VCurve.NameOf(x) != "" && VCurve.Help(x).StartsWith(VCurve.NameOf(x) + ":")) && VCurve.Help("").StartsWith("곡선 없음");
+                Check("곡선마다 이름과 한 줄 설명이 있다", named, string.Join(" · ", VCurve.Names));
+
+                // 나누기: 나눈 두 조각을 이어 보면 나누기 전과 같은 순간에 같은 원본이 나온다(곡선은 원본에 붙어 있다)
+                foreach (bool rev in new[] { false, true })
+                {
+                    var sp1 = new VProject();
+                    var one = new VClip { Path = moving, In = 0.2, Out = 4.8, Reverse = rev };
+                    one.SetCurve("slowmid");
+                    sp1.Clips.Add(one);
+                    double total = sp1.Duration;
+                    var beforeSrc = new List<double>();
+                    for (int i = 0; i <= 40; i++) beforeSrc.Add(one.SourceAt(total * i / 40));
+                    var second = sp1.Split(total * 0.37);
+                    bool same = second != null && sp1.Clips.Count == 2 && Near(sp1.Duration, total, 1e-6);
+                    double offBy = 0;
+                    if (same)
+                    {
+                        for (int i = 0; i <= 40; i++)
+                        {
+                            double t = total * i / 40, local;
+                            int k = sp1.ClipAt(Math.Min(t, total - 1e-7), out local);
+                            if (k < 0)
+                            {
+                                same = false;
+                                break;
+                            }
+                            offBy = Math.Max(offBy, Math.Abs(sp1.Clips[k].SourceAt(local) - beforeSrc[i]));
+                        }
+                    }
+                    Check("곡선 걸린 조각을 나눠도 길이와 장면마다의 빠르기가 그대로다" + (rev ? "(거꾸로)" : ""), same && offBy < 1e-5, "가장 큰 차이 " + offBy.ToString("0.#######") + "초");
+                }
+
+                // 다듬기: 앞을 0.5초 자르면 길이가 0.5초 줄고, 남은 부분은 같은 빠르기로 나온다. 원본 밖으로 늘려도 셈이 이어진다.
+                var trim = new VClip { Path = moving, In = 1, Out = 4 };
+                trim.SetCurve("wave");
+                double oldLen = trim.Length, keepSrc = trim.SourceAt(1.2);
+                trim.In = trim.SourceFree(0.5);
+                Check("곡선 걸린 조각의 앞을 0.5초 자르면 길이가 0.5초 줄고 남은 장면은 그대로다", Near(trim.Length, oldLen - 0.5, 1e-6) && Near(trim.SourceAt(0.7), keepSrc, 1e-6), (oldLen - trim.Length).ToString("0.####"));
+                double grown = trim.SourceFree(trim.Length + 0.3);
+                Check("곡선 걸린 조각의 뒤를 구간 밖으로 늘리면 끝의 빠르기로 이어진다", grown > 4 && Near(trim.TimeBetween(4, grown), 0.3, 1e-6) && Near(trim.RateAt(grown), trim.RateAt(4), 1e-9), grown.ToString("0.###"));
+
+                // 얹은 것이 그 순간을 따라간다(화면의 [속도 곡선] 단추와 같은 길: Follow → 바꾸기 → 따라가기)
+                var fp = new VProject();
+                var fc = new VClip { Path = moving, In = 0, Out = 5 };
+                fp.Clips.Add(fc);
+                var note = new VItem { Kind = "text", Text = "여기", Start = 3.0, End = 3.4 };
+                fp.Items.Add(note);
+                var follow = fp.Follow();
+                fc.SetCurve("up");
+                follow();
+                double wantAt;
+                fc.LocalOf(3.0, out wantAt);
+                Check("곡선을 걸면 얹은 글자가 붙어 있던 장면을 따라간다", Near(note.Start, wantAt, 0.02) && Math.Abs(wantAt - 3.0) > 0.2, "3.00 → " + note.Start.ToString("0.00") + " (그 장면 " + wantAt.ToString("0.00") + ")");
+
+                // 저장
+                var kp = new VProject();
+                var kc = new VClip { Path = moving, In = 1, Out = 3 };
+                kc.SetCurve("fastmid");
+                kp.Clips.Add(kc);
+                string json = kp.ToJson();
+                var kb = VProject.FromJson(json).Clips[0];
+                Check("저장했다 불러와도 속도 곡선과 걸어 둔 구간이 남는다", kb.HasCurve && kb.Curve == "fastmid" && Near(kb.CurveA, 1, 1e-9) && Near(kb.CurveB, 3, 1e-9) && Near(kb.Length, kc.Length, 1e-9), kb.Curve + " " + kb.CurveA + "~" + kb.CurveB);
+                string old = json.Replace("\"Curve\":\"fastmid\",", "").Replace("\"CurveA\":1,", "").Replace("\"CurveB\":3,", "");
+                var ko = old == json ? null : VProject.FromJson(old).Clips[0];
+                Check("예전에 저장한 편집(이 값이 없는 것)은 곡선 없이 열린다", ko != null && !ko.HasCurve && Near(ko.Length, 2, 1e-9), ko == null ? "지어낸 예전 저장본을 만들지 못함" : ko.Length.ToString("0.###"));
+
+                // 소리: 영상과 같은 시간 셈을 따른다. 시험 영상에 조용한 곳이 있으면(video 묶음의 영상: 1.0~2.2초) 그 자리가 맞는지도 본다.
+                var srcTrack = AudioCache.Wait(moving, null);
+                var srcGaps = srcTrack.Ready ? VSilence.Find(srcTrack, 0, srcTrack.Seconds, 0, 0.7, 0) : new List<VSilence.Gap>();
+                if (srcGaps.Count == 0) Cli.Print("       참고: 이 시험 영상에는 조용한 곳이 없어 소리의 자리는 견주지 못한다(길이만 본다). video 묶음에서 본다.");
+                foreach (bool rev in new[] { false, true })
+                {
+                    var ac = new VClip { Path = moving, In = 0, Out = 5, Reverse = rev };
+                    ac.SetCurve("slowmid");
+                    var pr = ScWait(ac);
+                    if (!pr.Ready)
+                    {
+                        Check("곡선 걸린 조각의 소리를 만든다" + (rev ? "(거꾸로)" : ""), false, pr.Failed ? "실패" : "30초 안에 끝나지 않음");
+                        continue;
+                    }
+                    Check("곡선 걸린 조각의 소리 길이가 영상 길이와 같다" + (rev ? "(거꾸로)" : ""), Math.Abs(pr.Frames / (double)VDsp.Rate - ac.Length) < 0.02, (pr.Frames / (double)VDsp.Rate).ToString("0.000") + "초 (영상 " + ac.Length.ToString("0.000") + "초)");
+                    if (srcGaps.Count == 0) continue;
+                    double a0, a1;
+                    ac.LocalOf(rev ? srcGaps[0].End : srcGaps[0].Start, out a0);
+                    ac.LocalOf(rev ? srcGaps[0].Start : srcGaps[0].End, out a1);
+                    double quiet = ScLoud(pr, a0 + 0.12, a1 - 0.12), before = ScLoud(pr, a0 - 0.3, a0 - 0.08), after = ScLoud(pr, a1 + 0.08, a1 + 0.3);
+                    Check("곡선 걸린 조각의 소리: 조용한 곳이 영상의 그 장면과 같은 때에 온다" + (rev ? "(거꾸로)" : ""), quiet < 0.004 && before > quiet * 8 && after > quiet * 8 && before > 0.01 && after > 0.01, "조용한 곳 " + a0.ToString("0.00") + "~" + a1.ToString("0.00") + "초 · 크기 " + quiet.ToString("0.0000") + " · 앞 " + before.ToString("0.000") + " · 뒤 " + after.ToString("0.000"));
+                }
+                var pc = new VClip { Path = moving, In = 0.5, Out = 4.5, Pitch = 3, Speed = 1.5 };
+                pc.SetCurve("up");
+                var pp = ScWait(pc);
+                Check("곡선 + 목소리 높낮이 + 빠르기를 함께 걸어도 소리 길이가 영상 길이와 같다", pp.Ready && Math.Abs(pp.Frames / (double)VDsp.Rate - pc.Length) < 0.02, pp.Ready ? (pp.Frames / (double)VDsp.Rate).ToString("0.000") + "초 (영상 " + pc.Length.ToString("0.000") + "초)" : "만들지 못함");
+
+                // 설정 칸
+                w = OpenEditorOffscreen(moving, 1280, 760);
+                var clip = w.ProjectForTest.Clips[0];
+                w.TabForTest("edit");
+                w.SelectForTest(clip.Id);
+                Settle();
+                Check("조각을 고르면 편집 칸에 '속도 곡선' 구역이 있다", w.SectionNamesForTest.Contains("속도 곡선"), string.Join(" · ", w.SectionNamesForTest));
+                var chips = PbFind<RadioButton>(w).Where(x => (x.Content as string) != null && Array.IndexOf(VideoEditor.CurveNames, (string)x.Content) >= 0).ToList();
+                Check("속도 곡선 다섯 가지와 '없음'을 고를 수 있고 처음에는 '없음'이다", chips.Count == 6 && chips.Any(x => (string)x.Content == "없음" && x.IsChecked == true), string.Join(" · ", chips.Select(x => (string)x.Content)));
+                double len0 = clip.Length;
+                var pick = chips.FirstOrDefault(x => (string)x.Content == "가운데 느리게");
+                if (pick != null) pick.IsChecked = true;
+                Settle();
+                clip = w.ProjectForTest.Clips[0];
+                bool told = PbFind<TextBlock>(w).Any(x => x.Text != null && x.Text.StartsWith("가운데 느리게:"));
+                Check("'가운데 느리게'를 고르면 조각에 걸리고 길이가 바뀌며 무엇을 하는지 한 줄로 알려 준다", clip.Curve == "slowmid" && clip.HasCurve && Math.Abs(clip.Length - len0) > 0.05 && Near(w.ProjectForTest.Duration, clip.Length, 1e-6) && told, len0.ToString("0.00") + "초 → " + clip.Length.ToString("0.00") + "초 · 설명 " + told);
+                w.ClickJumpForTest("속도 곡선");
+                Settle();
+                ShotWindow(w, "panel_speed_curve.png");
+                w.UndoForTest();
+                Settle();
+                clip = w.ProjectForTest.Clips[0];
+                Check("되돌리기로 속도 곡선이 없어지고 길이가 돌아온다", !clip.HasCurve && Near(clip.Length, len0, 1e-6), clip.Length.ToString("0.00") + "초");
+            }
+            catch (Exception ex)
+            {
+                Check("속도 곡선 시험이 끝까지 돈다", false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                if (w != null) w.Close();
+            }
         }
 
         /// 작은 화면의 겹치기 방식과 가장자리 부드럽게: 색 셈, 놓기, 한 장면 그림, 저장·불러오기, 설정 칸

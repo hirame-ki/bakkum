@@ -418,6 +418,8 @@ namespace Bakkum
         {
             public string Path, Name;
             public double In, Out, Speed, Start;
+            /// 시간 셈에 쓰는 조각 사본(속도 곡선이 걸려 있으면 빠르기 하나로는 셈할 수 없다)
+            public VClip Clip;
         }
 
         void FindSilence()
@@ -432,7 +434,7 @@ namespace Bakkum
                     skipped++;
                     continue;
                 }
-                jobs.Add(new SilenceJob { Path = c.Path, Name = Path.GetFileName(c.Path), In = c.In, Out = c.Out, Speed = Math.Max(0.05, c.Speed), Start = project.StartOf(c) });
+                jobs.Add(new SilenceJob { Path = c.Path, Name = Path.GetFileName(c.Path), In = c.In, Out = c.Out, Speed = Math.Max(0.05, c.Speed), Start = project.StartOf(c), Clip = c.Copy() });
             }
             if (jobs.Count == 0)
             {
@@ -458,7 +460,7 @@ namespace Bakkum
                     }
                     foreach (var g in VSilence.Find(track, j.In, j.Out, 0, min, keep))
                     {
-                        double a = j.Start + (g.Start - j.In) / j.Speed, b = j.Start + (g.End - j.In) / j.Speed;
+                        double a = j.Start + j.Clip.TimeBetween(j.In, g.Start), b = j.Start + j.Clip.TimeBetween(j.In, g.End);
                         if (b - a >= 0.1) found.Add(new[] { a, b });
                     }
                 }
