@@ -81,6 +81,21 @@ namespace Bakkum
         void SetCurrentLength(uint length);
     }
 
+    /// 그림 버퍼를 줄 단위로 바로 본다(IMF2DBuffer2). 읽기만 한다고 알리면 그래픽 장치의 그림을 한 번만 옮기고, 풀 때 되돌려 쓰지 않는다.
+    [ComImport, Guid("33ae5ea6-4316-436f-8ddd-d73d22f829ec"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMF2DBuffer2
+    {
+        [PreserveSig] int Lock2D(out IntPtr scanline0, out int pitch);
+        [PreserveSig] int Unlock2D();
+        void U2();
+        void U3();
+        void U4();
+        void U5();
+        void U6();
+        /// flags: 1 = 읽기만
+        [PreserveSig] int Lock2DSize(int flags, out IntPtr scanline0, out int pitch, out IntPtr start, out uint length);
+    }
+
     [ComImport, Guid("70ae66f2-c809-4e4f-8915-bdcb406b7993"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMFSourceReader
     {

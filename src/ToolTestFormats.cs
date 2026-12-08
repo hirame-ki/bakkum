@@ -188,7 +188,8 @@ namespace Bakkum
             Check("긴 표→PDF: 쪽을 넘어가고 머리글이 되풀이된다", tablePdf != "" && PageCount(tablePdf) >= 3 && tableWords.Contains("표 내용 150") && System.Text.RegularExpressions.Regex.Matches(tableWords, "번호").Count >= 3, tablePdf == "" ? "" : PageCount(tablePdf) + "쪽");
             string htmlPdf = Out1(RunJob("pdf", "go", new[] { Put("b.html", "<!doctype html><html><head><title>t</title><style>p{color:red}</style><script>alert(1)</script></head><body><h1>웹 제목</h1><p>웹 문단입니다.</p><script>document.write('나쁜 글자')</script></body></html>") }, null));
             string htmlWords = PdfWords(htmlPdf);
-            Check("HTML→PDF: 스크립트는 안 읽는다", htmlWords.Contains("웹 문단입니다") && !htmlWords.Contains("나쁜") && !htmlWords.Contains("alert"), htmlWords.Replace("\n", " / "));
+            // 브라우저가 있으면 브라우저가 그린 모양으로(스크립트가 쓴 글도 보인다), 없으면 글자·표만 옮긴다. 어느 쪽이든 스크립트 글 자체는 보이지 않는다.
+            Check("HTML→PDF: 글이 들어가고 스크립트 글 자체는 보이지 않는다", htmlWords.Contains("웹 문단입니다") && !htmlWords.Contains("alert") && !htmlWords.Contains("document.write"),htmlWords.Replace("\n", " / "));
             Check("SRT는 PDF 칸에 안 나온다", ActionOf("pdf").Usable(new[] { F2("x.srt") }).Count == 0 && ActionOf("pdf").Usable(new[] { F2("x.md"), F2("y.epub") }).Count == 2, "");
 
             // ── 전자책 ──

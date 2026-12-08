@@ -184,11 +184,14 @@ namespace Bakkum
         /// 오른쪽 칸을 고른 것의 설정이 시작되는 곳까지 내린다(칸을 다시 그린 뒤에)
         void ShowSelectedSettings()
         {
+            // 그 구역을 접어 두었으면 편다(넣은 것의 설정을 바로 보여야 한다). 펴는 것은 지금 바로 한다:
+            // 나중으로 미루면, 그 사이에 사용자가 접은 구역을 다시 펴 버린다.
+            if (decoSelAnchor != null) OpenSectionOf(decoSelAnchor);
             Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(delegate
             {
                 var anchor = decoSelAnchor;
-                if (anchor == null || panelScroll == null || !panel.IsAncestorOf(anchor)) return;
-                var at = anchor.TranslatePoint(new Point(0, 0), panel);
+                if (anchor == null || panelScroll == null || !panelRoot.IsAncestorOf(anchor)) return;
+                var at = anchor.TranslatePoint(new Point(0, 0), panelRoot);
                 panelScroll.ScrollToVerticalOffset(Math.Max(0, at.Y - 6));
             }));
         }
@@ -788,6 +791,91 @@ namespace Bakkum
         internal VTimeline TimelineForTest
         {
             get { return timeline; }
+        }
+
+        // ── 시험용: 오른쪽 칸의 구역·바로가기 줄 ──
+
+        internal void TabForTest(string id)
+        {
+            RadioButton r;
+            if (tabButtons.TryGetValue(id, out r)) r.IsChecked = true;
+        }
+
+        internal List<string> SectionNamesForTest
+        {
+            get { return sections.Select(s => s.Name).ToList(); }
+        }
+
+        internal bool JumpShownForTest
+        {
+            get { return panelJumpWrap.Visibility == Visibility.Visible; }
+        }
+
+        /// 바로가기 줄의 단추 글(끝의 '모두 접기'까지)
+        internal List<string> JumpTextsForTest
+        {
+            get { return panelJump.Children.OfType<Button>().Select(b => b.Content as string).ToList(); }
+        }
+
+        internal double JumpHeightForTest
+        {
+            get { return panelJumpWrap.Visibility == Visibility.Visible ? panelJumpWrap.ActualHeight : 0; }
+        }
+
+        /// 불이 켜진 바로가기(없으면 빈 글)
+        internal string JumpLitForTest
+        {
+            get
+            {
+                var lit = sections.FirstOrDefault(s => s.Jump != null && s.Jump.Background == H.TintBrush);
+                return lit == null ? "" : lit.Name;
+            }
+        }
+
+        internal bool SectionOpenForTest(string name)
+        {
+            var sec = sections.FirstOrDefault(s => s.Name == name);
+            return sec != null && sec.Body.Visibility == Visibility.Visible;
+        }
+
+        /// 소제목 줄을 누른 것처럼(접기 ↔ 펴기)
+        internal void ToggleSectionForTest(string name)
+        {
+            var sec = sections.FirstOrDefault(s => s.Name == name);
+            if (sec != null) sec.Head.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        }
+
+        /// 바로가기 단추를 글로 찾아 누른다('모두 접기'·'모두 펴기'도)
+        internal bool ClickJumpForTest(string text)
+        {
+            var b = panelJump.Children.OfType<Button>().FirstOrDefault(x => (x.Content as string) == text);
+            if (b == null) return false;
+            b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            return true;
+        }
+
+        /// 그 구역 소제목이 보이는 칸의 위에서 얼마나 떨어져 있는지(스크롤한 뒤의 자리). 없으면 -1.
+        internal double SectionTopForTest(string name)
+        {
+            var sec = sections.FirstOrDefault(s => s.Name == name);
+            if (sec == null) return -1;
+            return sec.Head.TranslatePoint(new Point(0, 0), panelRoot).Y - panelScroll.VerticalOffset;
+        }
+
+        /// 더 내릴 수 있는 높이(0이면 칸이 한눈에 다 보인다)
+        internal double PanelScrollableForTest
+        {
+            get { return panelScroll.ScrollableHeight; }
+        }
+
+        internal void RefreshPanelForTest()
+        {
+            RefreshPanel();
+        }
+
+        internal static void ResetSectionsForTest()
+        {
+            sectionShut.Clear();
         }
 
         internal void SelectForTest(string id)

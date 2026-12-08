@@ -810,12 +810,13 @@ namespace Bakkum
             switch (Formats.KindOf(src))
             {
                 case Kind.Text:
-                    if (HtmlPage.IsHtml(src) && HtmlPage.LooksLikeSlides(src))
+                    if (HtmlPage.IsHtml(src))
                     {
-                        // HTML 슬라이드는 브라우저가 그린 화면 그대로 장마다 한 쪽씩. 슬라이드가 아니거나 브라우저를 못 쓰면 아래에서 글자 문서로 만든다.
-                        string why = HtmlPage.SlidesToPdf(job, src, dst);
+                        // HTML은 브라우저가 그린 모습 그대로: 슬라이드는 장마다 한 쪽씩, 보통 웹 문서는 인쇄하듯 쪽을 나눠서.
+                        // 브라우저를 못 쓰면 아래에서 글자 문서로 만들고 그 까닭을 알린다.
+                        string why = HtmlPage.ToPdf(job, src, dst);
                         if (why == null) return "브라우저";
-                        if (why.Length > 0) job.Note(Util.ShortName(src) + ": " + why);
+                        job.Note(Util.ShortName(src) + ": " + why);
                     }
                     TextPdf.Write(dst, DocConvert.BlocksOf(job, src), Path.GetFileNameWithoutExtension(src), job);
                     return "바꿈";

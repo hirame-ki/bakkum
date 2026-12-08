@@ -127,7 +127,7 @@ namespace Bakkum
             Head("선생님 도구", "수업 영상을 빨리 다듬는 도구예요. 얼굴·목소리·화면은 이 PC 안에서만 다루고 어디로도 보내지 않아요.");
 
             // 학생 얼굴
-            Label("학생 얼굴 가리기");
+            Label("학생 얼굴 가리기", "얼굴 가리기");
             Hint("영상에서 얼굴을 찾아 움직임을 따라 흐리게 가려요. 보여도 되는 얼굴(선생님 등)은 [가리기] 칸 목록에서 끄면 돼요.");
             Buttons(new[] { "이 조각에서", "모든 영상 조각에서" }, new Action[] { ScanFaces, ScanAllFaces });
             int faces = project.Clips.Sum(c => c.Redacts.Count(r => r.Face));
@@ -143,7 +143,7 @@ namespace Bakkum
             }
 
             // 조용한 곳
-            Label("조용한 곳 한 번에 자르기");
+            Label("조용한 곳 한 번에 자르기", "조용한 곳");
             Hint("말이 멈춘 곳을 찾아 한꺼번에 잘라 내요. 찾은 곳은 시간 막대에 빨갛게 보이고, 목록에서 하나씩 빼거나 들어 볼 수 있어요.");
             Chips(new[] { "0.4", "0.7", "1", "1.5" }, new[] { "0.4초 넘게", "0.7초 넘게", "1초 넘게", "1.5초 넘게" }, silMin.ToString(Inv), v =>
             {
@@ -166,7 +166,7 @@ namespace Bakkum
             }
 
             // 화면 녹화
-            Label("화면 녹화 다듬기");
+            Label("화면 녹화 다듬기", "녹화 다듬기");
             var cc = CurrentClip;
             var cur = cc != null && cc.Kind == "video" ? VCursor.Of(cc.Path) : null;
             if (cur == null)
@@ -198,7 +198,7 @@ namespace Bakkum
             }
 
             // 내 얼굴
-            Label("내 얼굴 작은 화면");
+            Label("내 얼굴 작은 화면", "내 얼굴");
             Hint("웹캠으로 따로 찍은 영상을 오른쪽 아래에 동그랗게 얹어요. 화면 녹화와 함께 쓰면 강의 영상이 돼요.");
             Act("웹캠 영상 고르기", "Line", delegate
             {
@@ -207,7 +207,7 @@ namespace Bakkum
             });
 
             // 수업 자료
-            Label("수업 자료로 영상 만들기");
+            Label("수업 자료로 영상 만들기", "자료 영상");
             Hint("PDF·PPT·한글 파일의 쪽을 그림으로 바꿔 재생 위치에 차례로 넣어요. PPT(.pptx)에 발표자 노트가 있으면 노트를 음성으로 바꿔 넣고, 그 쪽은 음성 길이만큼 보여 줘요.");
             Toggle("발표자 노트를 음성으로", "노트가 없는 쪽은 아래에서 고른 초만큼 보여 줘요", lectureNotes, v =>
             {
@@ -223,12 +223,12 @@ namespace Bakkum
             Act("자료 파일 고르기", "Line", AddLectureDialog);
 
             // 제목 화면
-            Label("제목 화면 · 이름 띠");
+            Label("제목 화면 · 이름 띠", "제목·띠");
             Hint("영상 조각마다 앞에 제목 화면(2.5초)을 넣거나, 말하는 사람 이름 띠를 얹어요.");
             Buttons(new[] { "조각마다 제목 화면", "이름 띠 넣기" }, new Action[] { AddTitleCards, delegate { AddShape("bar"); } });
 
             // 내 꾸밈
-            Label("내 꾸밈");
+            Label("내 꾸밈", "꾸밈");
             var it = SelectedItem;
             if (it != null && it.Kind != "pip")
             {
@@ -240,7 +240,7 @@ namespace Bakkum
             foreach (var s in LoadStyles()) StyleRow(s);
 
             // 유튜브 챕터
-            Label("유튜브 챕터");
+            Label("유튜브 챕터", "챕터");
             var marks = project.Markers.OrderBy(m => m.T).ToList();
             if (marks.Count == 0)
             {

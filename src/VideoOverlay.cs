@@ -636,6 +636,8 @@ namespace Bakkum
         readonly byte[] pixels;
         string lastKey;
         bool lastEmpty = true;
+        /// 그린 것이 들어 있는 칸(이 밖은 모두 투명). 얹을 때 이 칸만 보면 된다.
+        public Int32Rect Area;
 
         public VOverlayRenderer(int w, int h)
         {
@@ -674,9 +676,29 @@ namespace Bakkum
             if (key == lastKey && !lastEmpty) return pixels;
             var dv = new DrawingVisual();
             using (var dc = dv.RenderOpen()) VOverlay.Draw(dc, p, t, W, H, null);
-            target.Clear();
-            target.Render(dv);
-            target.CopyPixels(pixels, W * 4, 0);
+            // 지난번에 그린 칸을 비우고, 이번에 그린 칸만 옮긴다(1080p를 통째로 옮기면 장마다 2~3ms가 든다)
+            if (Area.Width > 0 && Area.Height > 0)
+                for (int y = Area.Y; y < Area.Y + Area.Height; y++) Array.Clear(pixels, (y * W + Area.X) * 4, Area.Width * 4);
+            var b = dv.ContentBounds;
+            int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+            if (!b.IsEmpty && !double.IsNaN(b.Width) && !double.IsNaN(b.Height))
+            {
+                x0 = (int)Math.Max(0, Math.Min(W, Math.Floor(b.Left) - 2));
+                y0 = (int)Math.Max(0, Math.Min(H, Math.Floor(b.Top) - 2));
+                x1 = (int)Math.Max(0, Math.Min(W, Math.Ceiling(b.Right) + 2));
+                y1 = (int)Math.Max(0, Math.Min(H, Math.Ceiling(b.Bottom) + 2));
+            }
+            if (x1 <= x0 || y1 <= y0)
+            {
+                Area = new Int32Rect(0, 0, 0, 0);
+            }
+            else
+            {
+                Area = new Int32Rect(x0, y0, x1 - x0, y1 - y0);
+                target.Clear();
+                target.Render(dv);
+                target.CopyPixels(Area, pixels, W * 4, (y0 * W + x0) * 4);
+            }
             lastKey = key;
             lastEmpty = false;
             return pixels;

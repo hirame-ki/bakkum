@@ -426,6 +426,8 @@ namespace Bakkum
                     }
                     if (heldTime <= t + 1e-4)
                     {
+                        // 건너뛰는 장(빠르게 돌릴 때)을 미리 옮기고 있었으면 거둔 뒤 놓는다
+                        if (cand != null && cand == aheadOf) DropAhead();
                         Mf.Release(cand);
                         cand = held;
                         candT = heldTime;
@@ -448,8 +450,10 @@ namespace Bakkum
             }
             finally
             {
+                if (cand != null && cand == aheadOf) DropAhead();
                 Mf.Release(cand);
             }
+            StartAhead();
             frameTime = curTime;
             return cur;
         }
@@ -468,10 +472,61 @@ namespace Bakkum
             return new byte[n];
         }
 
+        /// 시험용: 장을 읽는 데(ReadSample)와 우리 그림으로 옮기는 데 쓴 시간
+        internal static long StatRead, StatConvert;
+
+        /// 차례로 읽을 때(내보내기) 다음 장을 뒤에서 미리 옮겨 둔다. 그리는 동안 다음 장이 준비되어 한 장에 걸리는 시간이 겹친다.
+        public bool Ahead;
+        System.Threading.Tasks.Task aheadTask;
+        IMFSample aheadOf;
+        byte[] aheadPx;
+
+        /// 들고 있는 다음 장(held)을 미리 옮기기 시작한다
+        void StartAhead()
+        {
+            if (!Ahead || held == null || aheadOf != null) return;
+            var s = held;
+            var px = NewBuffer();
+            aheadOf = s;
+            aheadPx = px;
+            aheadTask = System.Threading.Tasks.Task.Factory.StartNew(delegate { Convert(s, px); });
+        }
+
+        /// 미리 옮기던 것을 기다려 거둔다. 그 장을 쓰지 않게 됐을 때(건너뜀·다른 곳으로 감·닫기) 부른다.
+        void DropAhead()
+        {
+            if (aheadOf == null) return;
+            try { aheadTask.Wait(); }
+            catch (AggregateException) { }
+            spare.Push(aheadPx);
+            aheadOf = null;
+            aheadPx = null;
+            aheadTask = null;
+        }
+
         void Keep(IMFSample s, double time)
         {
-            var px = NewBuffer();
-            Convert(s, px);
+            byte[] px;
+            long k0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (s == aheadOf)
+            {
+                px = aheadPx;
+                bool ok = true;
+                try { aheadTask.Wait(); }
+                catch (AggregateException) { ok = false; }
+                aheadOf = null;
+                aheadPx = null;
+                aheadTask = null;
+                // 뒤에서 옮기다 실패했으면 여기서 다시 해 본다(진짜 오류면 여기서 드러난다)
+                if (!ok) Convert(s, px);
+            }
+            else
+            {
+                DropAhead();
+                px = NewBuffer();
+                Convert(s, px);
+            }
+            StatConvert += System.Diagnostics.Stopwatch.GetTimestamp() - k0;
             if (cur != null && !double.IsNaN(curTime))
             {
                 recent.Add(new KeyValuePair<double, byte[]>(curTime, cur));
@@ -487,6 +542,7 @@ namespace Bakkum
 
         void SeekTo(double t)
         {
+            DropAhead();
             Mf.Release(held);
             held = null;
             ended = false;
@@ -507,8 +563,20 @@ namespace Bakkum
                 uint actual, flags;
                 long time;
                 IMFSample s;
+                long r0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 reader.ReadSample(Mf.FirstVideo, 0, out actual, out flags, out time, out s);
-                if ((flags & Mf.FlagTypeChanged) != 0) LoadFormat();
+                StatRead += System.Diagnostics.Stopwatch.GetTimestamp() - r0;
+                if ((flags & Mf.FlagTypeChanged) != 0)
+                {
+                    // 미리 옮기는 중이면 끝난 뒤에 크기·줄 간격을 바꾼다
+                    var busy = aheadTask;
+                    if (busy != null)
+                    {
+                        try { busy.Wait(); }
+                        catch (AggregateException) { }
+                    }
+                    LoadFormat();
+                }
                 if ((flags & (Mf.FlagEnd | 1)) != 0)
                 {
                     Mf.Release(s);
@@ -558,6 +626,9 @@ namespace Bakkum
             sample.ConvertToContiguousBuffer(out b);
             try
             {
+                // 그래픽 장치의 그림은 읽기만 한다고 알리고 줄 단위로 바로 본다. 보통 잠그기(Lock)는 그림을 한 번 더 옮기고,
+                // 풀 때 그래픽 장치로 되돌려 쓰기까지 해서 1080p 한 장에 4~5ms를 더 쓴다(2026-12-08 실측, Iris Xe).
+                if (mode == 0 && Copy2D(b, dst)) return;
                 IntPtr p;
                 uint max, len;
                 b.Lock(out p, out max, out len);
@@ -578,6 +649,46 @@ namespace Bakkum
             }
         }
 
+        /// 시험용: 줄 단위로 바로 보는 길을 쓰지 않는다
+        internal static bool No2D;
+
+        bool Copy2D(IMFMediaBuffer b, byte[] dst)
+        {
+            if (No2D) return false;
+            var b2 = b as IMF2DBuffer2;
+            if (b2 == null) return false;
+            IntPtr line0, start;
+            int pitch;
+            uint length;
+            if (b2.Lock2DSize(1, out line0, out pitch, out start, out length) < 0) return false;
+            try
+            {
+                int row = Width * 4;
+                if (line0 == IntPtr.Zero || Math.Abs(pitch) < row) return false;
+                long first = line0.ToInt64(), lo = start.ToInt64(), hi = lo + length;
+                int rows = Math.Min(Height, bufH), total = Height;
+                // 받은 칸(start~start+length)을 벗어나는 줄은 건드리지 않는다
+                long lastRow = first + (long)(rows - 1) * pitch;
+                if (rows <= 0 || Math.Min(first, lastRow) < lo || Math.Max(first, lastRow) + row > hi) return false;
+                int parts = Math.Max(1, Math.Min(Environment.ProcessorCount, total / 64));
+                System.Threading.Tasks.Parallel.For(0, parts, k =>
+                {
+                    int ya = (int)((long)total * k / parts), yb = (int)((long)total * (k + 1) / parts);
+                    for (int y = ya; y < yb; y++)
+                    {
+                        int o = y * row;
+                        if (y < rows) Marshal.Copy(new IntPtr(first + (long)y * pitch), dst, o, row);
+                        for (int i = o + 3, e = o + row; i < e; i += 4) dst[i] = 255;
+                    }
+                });
+                return true;
+            }
+            finally
+            {
+                b2.Unlock2D();
+            }
+        }
+
         static IntPtr At(IntPtr p, long offset)
         {
             return new IntPtr(p.ToInt64() + offset);
@@ -589,15 +700,24 @@ namespace Bakkum
             int pitch = stride != 0 ? Math.Abs(stride) : (bufH > 0 ? len / bufH : row);
             if (pitch < row) pitch = row;
             bool flip = stride < 0;
-            int rows = Math.Min(Height, bufH);
-            for (int y = 0; y < rows; y++)
+            int rows = Math.Min(Height, bufH), total = Height, bh = bufH;
+            // 1080p 한 장이 8MB라 여러 코어로 나눠 옮긴다(한 코어로는 한 장에 4~5ms)
+            int parts = Math.Max(1, Math.Min(Environment.ProcessorCount, total / 64));
+            System.Threading.Tasks.Parallel.For(0, parts, k =>
             {
-                long at = (long)(flip ? bufH - 1 - y : y) * pitch;
-                if (at + row > len) break;
-                Marshal.Copy(At(p, at), dst, y * row, row);
-            }
-            // 그래픽 장치가 알파를 비워 줄 때가 있다
-            for (int i = 3; i < dst.Length; i += 4) dst[i] = 255;
+                int ya = (int)((long)total * k / parts), yb = (int)((long)total * (k + 1) / parts);
+                for (int y = ya; y < yb; y++)
+                {
+                    int o = y * row;
+                    if (y < rows)
+                    {
+                        long at = (long)(flip ? bh - 1 - y : y) * pitch;
+                        if (at + row <= len) Marshal.Copy(At(p, at), dst, o, row);
+                    }
+                    // 그래픽 장치가 알파를 비워 줄 때가 있다
+                    for (int i = o + 3, e = o + row; i < e; i += 4) dst[i] = 255;
+                }
+            });
         }
 
         static readonly int[] Ytab = new int[256], Rv601 = new int[256], Gu601 = new int[256], Gv601 = new int[256], Bu601 = new int[256];
@@ -686,6 +806,7 @@ namespace Bakkum
 
         void Close()
         {
+            DropAhead();
             Mf.Release(held);
             held = null;
             Mf.Release(reader);

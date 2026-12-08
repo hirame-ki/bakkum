@@ -476,6 +476,30 @@ namespace Bakkum
             public byte[] Px;
         }
 
+        /// 내보내기에서 단계마다 쓴 시간(어디가 느린지 기록에 남긴다)
+        internal sealed class Timing
+        {
+            public long Draw, Copy, Over, Luma, Hand, Mix, Fill, Write;
+            public int Frames;
+            public double Seconds;
+
+            static double Ms(long ticks, int n)
+            {
+                return n <= 0 ? 0 : ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n;
+            }
+
+            public string Line(int w, int h, double videoSeconds, bool hardware)
+            {
+                int n = Math.Max(1, Frames);
+                return w + "×" + h + " · " + Frames + "장 · " + Seconds.ToString("0.0") + "초(영상 " + videoSeconds.ToString("0.0") + "초의 " + (videoSeconds > 0 ? (Seconds / videoSeconds).ToString("0.00") : "?") + "배) · 한 장에 그리기 " + Ms(Draw, n).ToString("0.0")
+                    + " 옮기기 " + Ms(Copy, n).ToString("0.0") + " 얹기 " + Ms(Over, n).ToString("0.0") + " 밝기 " + Ms(Luma, n).ToString("0.0") + " 넘기기 " + Ms(Hand, n).ToString("0.0")
+                    + " | 소리 " + Ms(Mix, n).ToString("0.0") + " 채우기 " + Ms(Fill, n).ToString("0.0") + " 쓰기 " + Ms(Write, n).ToString("0.0") + "ms" + (hardware ? "" : " (CPU 인코더)");
+            }
+        }
+
+        /// 마지막 내보내기의 단계별 시간(시험용)
+        internal static Timing LastTiming;
+
         static void Video(Job job, VProject p, VExportPlan plan)
         {
             try
@@ -506,6 +530,8 @@ namespace Bakkum
             string doing = cpu ? "CPU로 다시 만드는 중 " : "영상 만드는 중 ";
             Conversions.Produce(job, plan.Output, delegate (string d)
             {
+                var tm = new Timing();
+                var clock = System.Diagnostics.Stopwatch.StartNew();
                 var free = new BlockingCollection<byte[]>();
                 for (int i = 0; i < 6; i++) free.Add(new byte[W * H * 4]);
                 var ready = new BlockingCollection<Frame>(3);
@@ -523,10 +549,15 @@ namespace Bakkum
                         {
                             if (job.Cancelled) break;
                             double t = plan.From + i / fps;
+                            long a0 = System.Diagnostics.Stopwatch.GetTimestamp();
                             var px = r.Frame(Math.Min(t, plan.To - 1e-4));
+                            long a1 = System.Diagnostics.Stopwatch.GetTimestamp();
                             if (r.Problem != null && problem == null) problem = r.Problem;
                             var buf = free.Take(cancel.Token);
+                            long a2 = System.Diagnostics.Stopwatch.GetTimestamp();
                             Buffer.BlockCopy(px, 0, buf, 0, buf.Length);
+                            tm.Draw += a1 - a0;
+                            tm.Copy += System.Diagnostics.Stopwatch.GetTimestamp() - a2;
                             ready.Add(new Frame { Index = i, T = t, Px = buf }, cancel.Token);
                         }
                     }
@@ -543,7 +574,7 @@ namespace Bakkum
                 }) { IsBackground = true, Name = "영상 만들기" };
                 render.SetApartmentState(ApartmentState.MTA);
                 render.Start();
-                var enc = new VEncoder(d, W, H, fps, plan.VideoBps, plan.AudioBytesPerSec, sound ? p : null, plan.From, plan.To, () => job.Cancelled) { NoHardware = cpu };
+                var enc = new VEncoder(d, W, H, fps, plan.VideoBps, plan.AudioBytesPerSec, sound ? p : null, plan.From, plan.To, () => job.Cancelled) { NoHardware = cpu, Times = tm };
                 double blackFrom = -1, blackLong = 0, blackAt = -1;
                 try
                 {
@@ -553,10 +584,16 @@ namespace Bakkum
                     foreach (var f in ready.GetConsumingEnumerable())
                     {
                         job.Check();
+                        long b0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         var o = overlay.Render(p, 1, f.T);
-                        if (o != null) VPx.Over(f.Px, o);
+                        if (o != null) VPx.Over(f.Px, o, W, overlay.Area);
+                        long b1 = System.Diagnostics.Stopwatch.GetTimestamp();
                         // 검은 화면이 1초 넘게 이어지는 곳
-                        if (VPx.MeanLuma(f.Px) < 6)
+                        bool dark = VPx.MeanLuma(f.Px) < 6;
+                        long b2 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        tm.Over += b1 - b0;
+                        tm.Luma += b2 - b1;
+                        if (dark)
                         {
                             if (blackFrom < 0) blackFrom = f.T;
                             if (f.T - blackFrom > blackLong)
@@ -567,6 +604,7 @@ namespace Bakkum
                         }
                         else blackFrom = -1;
                         enc.AddVideo(f.Px, f.Index, delegate (byte[] used) { free.Add(used); });
+                        tm.Hand += System.Diagnostics.Stopwatch.GetTimestamp() - b2;
                         done++;
                         if (done % 5 == 0 || done == frames)
                         {
@@ -583,6 +621,10 @@ namespace Bakkum
                     }
                     job.Report("마무리하는 중", -1);
                     enc.Finish();
+                    tm.Frames = done;
+                    tm.Seconds = clock.Elapsed.TotalSeconds;
+                    LastTiming = tm;
+                    Log.Write("영상 편집 내보내기: " + tm.Line(W, H, plan.Seconds, enc.Hardware));
                 }
                 finally
                 {
@@ -818,6 +860,8 @@ namespace Bakkum
 
         /// 시험용: CPU 인코더만 쓴다(그래픽 인코더가 없는 PC 흉내).
         public bool NoHardware;
+        /// 단계별 시간을 적을 곳(없어도 된다)
+        internal VideoExport.Timing Times;
         static readonly Guid MaxKeyframeSpacing = new Guid("c16eb52b-73a1-476f-8d62-839d6a020652");
 
         public VEncoder(string path, int w, int h, double fps, uint videoBps, uint audioBytes, VProject soundOf, double from, double to, Func<bool> stop)
@@ -984,6 +1028,7 @@ namespace Bakkum
                 {
                     long t0 = (long)Math.Round(it.Index * 1e7 / fps);
                     long t1 = (long)Math.Round((it.Index + 1) * 1e7 / fps);
+                    long c0 = System.Diagnostics.Stopwatch.GetTimestamp();
                     // 소리는 화면보다 0.5초 앞서 넣는다
                     if (mixer != null)
                     {
@@ -996,6 +1041,7 @@ namespace Bakkum
                             audioDone += n;
                         }
                     }
+                    long c1 = System.Diagnostics.Stopwatch.GetTimestamp();
                     var mb = Mf.Buffer(bytes);
                     try
                     {
@@ -1007,6 +1053,7 @@ namespace Bakkum
                         mb.SetCurrentLength((uint)bytes);
                         if (it.Done != null) it.Done(it.Px);
                         var sample = Mf.Sample(mb, t0, t1 - t0);
+                        long c2 = System.Diagnostics.Stopwatch.GetTimestamp();
                         try
                         {
                             if (Hardware && it.Index == FailHardwareAt) throw new COMException("시험: 그래픽 인코더가 멈춤", unchecked((int)0x80004005));
@@ -1014,6 +1061,12 @@ namespace Bakkum
                             written++;
                         }
                         finally { Mf.Release(sample); }
+                        if (Times != null)
+                        {
+                            Times.Mix += c1 - c0;
+                            Times.Fill += c2 - c1;
+                            Times.Write += System.Diagnostics.Stopwatch.GetTimestamp() - c2;
+                        }
                     }
                     finally
                     {
