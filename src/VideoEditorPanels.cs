@@ -1939,7 +1939,8 @@ namespace Bakkum
                 SetItem(null, x => x.Border = v);
                 RefreshPanel();
             });
-            if (it.Border && !it.Chroma) Swatches(new uint[] { 0xFFFFFF, 0x22252F, 0x38C7B8, 0xFFD447, 0xFF8473 }, it.BorderRgb, v => SetItem(null, x => x.BorderRgb = v));
+            if (it.Border && !it.PipBare()) Swatches(new uint[] { 0xFFFFFF, 0x22252F, 0x38C7B8, 0xFFD447, 0xFF8473 }, it.BorderRgb, v => SetItem(null, x => x.BorderRgb = v));
+            else if (it.Border && it.PipBare()) Hint("바탕을 지우거나 섞어 겹치거나 가장자리를 흐리면 테두리는 그리지 않아요.");
             Toggle("소리 켜기", "작은 화면의 소리도 들려요", !it.Mute, v =>
             {
                 SetItem(null, x => x.Mute = !v);
@@ -1955,6 +1956,30 @@ namespace Bakkum
             {
                 Chips(new[] { "00B140", "0047BB" }, new[] { "초록 바탕", "파랑 바탕" }, it.ChromaRgb == 0x0047BB ? "0047BB" : "00B140", v => SetItem(null, x => x.ChromaRgb = Convert.ToUInt32(v, 16)));
                 SliderRow("지우는 범위", 0.1, 0.7, it.ChromaTol, 0.01, Pct, v => SetItem("tol", x => x.ChromaTol = v));
+            }
+            Label("겹치기", "겹치기");
+            Chips(BlendIds, BlendNames, VPx.BlendOf(it.Blend) == 0 ? "" : it.Blend, v =>
+            {
+                SetItem(null, x => x.Blend = v);
+                RefreshPanel();
+            });
+            Hint(BlendHelp(it.Blend));
+            SliderRow("가장자리 부드럽게", 0, 0.5, Math.Max(0, Math.Min(0.5, it.Feather)), 0.01, Pct, v => SetItem("feather", x => x.Feather = v));
+        }
+
+        internal static readonly string[] BlendIds = { "", "screen", "multiply", "add", "overlay" };
+        internal static readonly string[] BlendNames = { "보통", "밝게", "어둡게", "빛 더하기", "대비" };
+
+        /// 고른 겹치기 방식이 무엇을 하는지 한 줄로
+        internal static string BlendHelp(string id)
+        {
+            switch (VPx.BlendOf(id))
+            {
+                case 1: return "밝게: 검은 곳이 사라져요. 검은 바탕의 눈·불빛·불꽃 영상을 얹을 때 좋아요.";
+                case 2: return "어둡게: 흰 곳이 사라져요. 흰 종이에 쓴 글씨·손그림을 얹을 때 좋아요.";
+                case 3: return "빛 더하기: 밝은 곳이 빛처럼 더해져요. 반짝임·햇살에 좋아요.";
+                case 4: return "대비: 어두운 곳은 더 어둡게, 밝은 곳은 더 밝게 겹쳐요. 종이 결·필름 느낌에 좋아요.";
+                default: return "보통: 얹은 화면이 그대로 보여요.";
             }
         }
 

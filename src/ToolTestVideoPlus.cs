@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -222,6 +223,7 @@ namespace Bakkum
         static void EditorPlus(string moving)
         {
             Cli.Print("[영상 편집 창: 줄 이름 옆 + ·아래 빈 곳 단추]");
+            PipBlendChecks(moving);
             VideoEditor w = null;
             try
             {
@@ -247,6 +249,249 @@ namespace Bakkum
             catch (Exception ex)
             {
                 Check("영상 편집 창 시험이 끝까지 돈다", false, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                if (w != null) w.Close();
+            }
+        }
+
+        // ── 작은 화면: 겹치기 방식 · 가장자리 부드럽게 ──
+
+        static int[] PbAt(byte[] px, int w, int x, int y)
+        {
+            int i = (y * w + x) * 4;
+            return new[] { (int)px[i], (int)px[i + 1], (int)px[i + 2] };
+        }
+
+        static bool PbNear(int[] a, int[] b, int tol)
+        {
+            return Math.Abs(a[0] - b[0]) <= tol && Math.Abs(a[1] - b[1]) <= tol && Math.Abs(a[2] - b[2]) <= tol;
+        }
+
+        static string PbSay(int[] a)
+        {
+            return a[2] + "," + a[1] + "," + a[0];
+        }
+
+        /// 한 색 바탕에 가운데 칸만 다른 색인 정사각형 그림 파일(지어낸 그림)
+        static string PbPicture(string name, byte back, byte block)
+        {
+            const int n = 64;
+            var px = new byte[n * n * 4];
+            for (int y = 0; y < n; y++)
+            {
+                for (int x = 0; x < n; x++)
+                {
+                    byte v = x >= 24 && x < 40 && y >= 24 && y < 40 ? block : back;
+                    int i = (y * n + x) * 4;
+                    px[i] = v;
+                    px[i + 1] = v;
+                    px[i + 2] = v;
+                    px[i + 3] = 255;
+                }
+            }
+            string path = V(name);
+            SavePng(path, n, n, px);
+            return path;
+        }
+
+        static List<T> PbFind<T>(DependencyObject root) where T : DependencyObject
+        {
+            var found = new List<T>();
+            var todo = new Stack<DependencyObject>();
+            todo.Push(root);
+            while (todo.Count > 0)
+            {
+                var d = todo.Pop();
+                var t = d as T;
+                if (t != null) found.Add(t);
+                int n = VisualTreeHelper.GetChildrenCount(d);
+                for (int i = 0; i < n; i++) todo.Push(VisualTreeHelper.GetChild(d, i));
+            }
+            return found;
+        }
+
+        /// 작은 화면의 겹치기 방식과 가장자리 부드럽게: 색 셈, 놓기, 한 장면 그림, 저장·불러오기, 설정 칸
+        static void PipBlendChecks(string moving)
+        {
+            Cli.Print("[작은 화면: 겹치기 방식 · 가장자리 부드럽게]");
+            VideoEditor w = null;
+            try
+            {
+                // 색 셈
+                Check("겹치기 셈: '밝게'는 검정이 바탕을 바꾸지 않고 흰색은 흰색이 된다", VPx.Mix(1, 100, 0) == 100 && VPx.Mix(1, 100, 255) == 255 && VPx.Mix(1, 100, 128) > 100, VPx.Mix(1, 100, 0) + " · " + VPx.Mix(1, 100, 255) + " · " + VPx.Mix(1, 100, 128));
+                Check("겹치기 셈: '어둡게'는 흰색이 바탕을 바꾸지 않고 검정은 검정이 된다", VPx.Mix(2, 100, 255) == 100 && VPx.Mix(2, 100, 0) == 0 && VPx.Mix(2, 100, 128) < 100, VPx.Mix(2, 100, 255) + " · " + VPx.Mix(2, 100, 0) + " · " + VPx.Mix(2, 100, 128));
+                Check("겹치기 셈: '빛 더하기'는 더하고 255에서 멈춘다", VPx.Mix(3, 100, 100) == 200 && VPx.Mix(3, 200, 100) == 255 && VPx.Mix(3, 100, 0) == 100, VPx.Mix(3, 100, 100) + " · " + VPx.Mix(3, 200, 100));
+                Check("겹치기 셈: '대비'는 중간 회색이 바탕을 거의 바꾸지 않고, 어두운 바탕은 더 어둡게 밝은 바탕은 더 밝게 한다", Math.Abs(VPx.Mix(4, 60, 128) - 60) <= 2 && Math.Abs(VPx.Mix(4, 200, 128) - 200) <= 2 && VPx.Mix(4, 60, 30) < 60 && VPx.Mix(4, 200, 230) > 200, VPx.Mix(4, 60, 128) + " · " + VPx.Mix(4, 200, 128) + " · " + VPx.Mix(4, 60, 30) + " · " + VPx.Mix(4, 200, 230));
+                bool range = true;
+                for (int mode = 0; mode <= 4; mode++)
+                {
+                    for (int d = 0; d < 256; d += 5)
+                    {
+                        for (int c = 0; c < 256; c += 5)
+                        {
+                            int v = VPx.Mix(mode, d, c);
+                            if (v < 0 || v > 255) range = false;
+                        }
+                    }
+                }
+                Check("겹치기 셈: 어떤 값이든 0~255를 벗어나지 않는다", range, "");
+                Check("겹치기 이름: 빈 값·모르는 이름은 '보통'이다", VPx.BlendOf(null) == 0 && VPx.BlendOf("") == 0 && VPx.BlendOf("없는것") == 0 && VPx.BlendOf("screen") == 1 && VPx.BlendOf("multiply") == 2 && VPx.BlendOf("add") == 3 && VPx.BlendOf("overlay") == 4, "");
+
+                // 놓기: 보통 + 부드럽게 0이면 예전 그림과 한 바이트도 다르지 않다(빠른 길을 그대로 쓴다)
+                const int SW = 40, SH = 30, DW = 96, DH = 64;
+                var src = new byte[SW * SH * 4];
+                for (int i = 0; i < src.Length; i++) src[i] = (byte)((i * 37 + (i >> 3) * 11) & 255);
+                var m = Matrix.Identity;
+                m.Scale(1.5, 1.5);
+                m.Translate(10, 8);
+                bool sameAll = true;
+                foreach (bool oval in new[] { false, true })
+                {
+                    var d1 = new byte[DW * DH * 4];
+                    var d2 = new byte[DW * DH * 4];
+                    for (int i = 0; i < d1.Length; i++) d1[i] = d2[i] = 90;
+                    VPx.Place(src, SW, SH, new Rect(0, 0, SW, SH), d1, DW, DH, m, 0.8, oval, null);
+                    VPx.Place(src, SW, SH, new Rect(0, 0, SW, SH), d2, DW, DH, m, 0.8, oval, null, 0, 0);
+                    for (int i = 0; i < d1.Length; i++)
+                    {
+                        if (d1[i] != d2[i]) sameAll = false;
+                    }
+                }
+                Check("놓기: '보통'이고 부드럽게가 0이면 예전 그림과 한 바이트도 다르지 않다", sameAll, "");
+
+                // 놓기: 가장자리 부드럽게(네모). 흰 그림 40×40을 검은 바탕 (20,20)에 놓고 폭 10으로 흐린다.
+                var white = new byte[40 * 40 * 4];
+                for (int i = 0; i < white.Length; i++) white[i] = 255;
+                var t20 = Matrix.Identity;
+                t20.Translate(20, 20);
+                var soft = new byte[80 * 80 * 4];
+                VPx.Place(white, 40, 40, new Rect(0, 0, 40, 40), soft, 80, 80, t20, 1, false, null, 0, 10);
+                bool rising = true;
+                for (int x = 21; x <= 40; x++)
+                {
+                    if (PbAt(soft, 80, x, 40)[0] < PbAt(soft, 80, x - 1, 40)[0]) rising = false;
+                }
+                int e0 = PbAt(soft, 80, 20, 40)[0], e5 = PbAt(soft, 80, 25, 40)[0], mid = PbAt(soft, 80, 40, 40)[0], outside = PbAt(soft, 80, 19, 40)[0], top = PbAt(soft, 80, 40, 20)[0];
+                Check("가장자리 부드럽게(네모): 가장자리는 거의 바탕, 안쪽으로 갈수록 진해져 가운데는 그대로다", e0 < 30 && e5 > 60 && e5 < 220 && mid == 255 && outside == 0 && top < 30 && rising, "가장자리 " + e0 + " · 5칸 안 " + e5 + " · 가운데 " + mid + " · 위쪽 가장자리 " + top);
+                var softO = new byte[80 * 80 * 4];
+                VPx.Place(white, 40, 40, new Rect(0, 0, 40, 40), softO, 80, 80, t20, 1, true, null, 0, 10);
+                int o0 = PbAt(softO, 80, 21, 40)[0], oMid = PbAt(softO, 80, 40, 40)[0], oCorner = PbAt(softO, 80, 22, 22)[0], o5 = PbAt(softO, 80, 26, 40)[0];
+                Check("가장자리 부드럽게(동그라미): 둘레는 거의 바탕, 가운데는 그대로, 원 밖은 그리지 않는다", o0 < 40 && o5 > 60 && o5 < 230 && oMid == 255 && oCorner == 0, "둘레 " + o0 + " · 안쪽 " + o5 + " · 가운데 " + oMid + " · 모서리 " + oCorner);
+
+                // 한 장면 그림: 색 바탕 위에 지어낸 그림을 작은 화면으로 얹는다(미리 보기와 내보내기가 함께 쓰는 그리기)
+                string blackPic = PbPicture("pb_검정바탕.png", 0, 255), whitePic = PbPicture("pb_흰바탕.png", 255, 0), allWhite = PbPicture("pb_흰색.png", 255, 255);
+                var pp = new VProject { Aspect = "16:9", SourceW = 320, SourceH = 180, Fps = 30, Duck = false };
+                pp.Clips.Add(new VClip { Kind = "color", Rgb = 0x6496C8, Dur = 2 });
+                var pip = new VItem { Kind = "pip", Path = blackPic, Start = 0, End = 2, X = 0.5, Y = 0.5, W = 0.3, Border = false, In = "none", Out = "none" };
+                pp.Items.Add(pip);
+                var shots = new Dictionary<string, byte[]>();
+                string drawErr = null;
+                try
+                {
+                    WinRtCall.Mta(delegate
+                    {
+                        using (var r = new VRenderer(320, 180, true))
+                        {
+                            int ver = 1;
+                            Action<string> take = delegate (string name)
+                            {
+                                r.Use(VProject.FromJson(pp.ToJson()), ver++);
+                                shots[name] = (byte[])r.Frame(0.5).Clone();
+                            };
+                            take("보통");
+                            pip.Blend = "screen";
+                            take("밝게");
+                            pip.Blend = "add";
+                            take("더하기");
+                            pip.Blend = "multiply";
+                            pip.Path = whitePic;
+                            take("어둡게");
+                            pip.Blend = "screen";
+                            pip.Path = allWhite;
+                            pip.Opacity = 0.5;
+                            take("밝게반");
+                            pip.Blend = "";
+                            pip.Opacity = 1;
+                            pip.Feather = 0.25;
+                            take("부드럽게");
+                            pip.Circle = true;
+                            take("동그라미부드럽게");
+                        }
+                        return 0;
+                    });
+                }
+                catch (Exception ex)
+                {
+                    drawErr = ex.GetType().Name + ": " + ex.Message;
+                }
+                Check("한 장면을 그린다(색 바탕 + 작은 화면)", drawErr == null && shots.Count == 7, drawErr ?? "");
+                if (drawErr == null && shots.Count == 7)
+                {
+                    // 작은 화면은 가운데 96×96(가로 112~208, 세로 42~138). 그림의 가운데 칸은 24×24(가로 148~172, 세로 78~102).
+                    int[] bg = PbAt(shots["보통"], 320, 8, 8), black = { 0, 0, 0 }, wht = { 255, 255, 255 };
+                    int[] nEdge = PbAt(shots["보통"], 320, 122, 52), nMid = PbAt(shots["보통"], 320, 160, 90);
+                    Check("보통: 얹은 그림이 그대로 보인다(검은 바탕이 바탕 화면을 가린다)", PbNear(nEdge, black, 3) && PbNear(nMid, wht, 3) && !PbNear(bg, black, 40), "검은 곳 " + PbSay(nEdge) + " · 가운데 " + PbSay(nMid) + " · 바탕 " + PbSay(bg));
+                    int[] sEdge = PbAt(shots["밝게"], 320, 122, 52), sMid = PbAt(shots["밝게"], 320, 160, 90);
+                    Check("밝게: 그림의 검은 곳이 사라지고(바탕 화면 그대로) 흰 곳은 남는다", PbNear(sEdge, bg, 2) && PbNear(sMid, wht, 3), "검은 곳 " + PbSay(sEdge) + " · 가운데 " + PbSay(sMid));
+                    int[] aEdge = PbAt(shots["더하기"], 320, 122, 52), aMid = PbAt(shots["더하기"], 320, 160, 90);
+                    Check("빛 더하기: 검은 곳은 바탕 화면 그대로, 흰 곳은 흰색", PbNear(aEdge, bg, 2) && PbNear(aMid, wht, 3), "검은 곳 " + PbSay(aEdge) + " · 가운데 " + PbSay(aMid));
+                    int[] mEdge = PbAt(shots["어둡게"], 320, 122, 52), mMid = PbAt(shots["어둡게"], 320, 160, 90);
+                    Check("어둡게: 그림의 흰 곳이 사라지고(바탕 화면 그대로) 검은 곳은 남는다", PbNear(mEdge, bg, 2) && PbNear(mMid, black, 3), "흰 곳 " + PbSay(mEdge) + " · 가운데 " + PbSay(mMid));
+                    int[] hMid = PbAt(shots["밝게반"], 320, 160, 90), hWant = { (bg[0] + 255) / 2, (bg[1] + 255) / 2, (bg[2] + 255) / 2 };
+                    Check("겹치기 방식에도 투명도가 그대로 먹는다(밝게 + 50%)", PbNear(hMid, hWant, 4), PbSay(hMid) + " · 기대 " + PbSay(hWant));
+                    int[] fEdge = PbAt(shots["부드럽게"], 320, 113, 90), fIn = PbAt(shots["부드럽게"], 320, 124, 90), fMid = PbAt(shots["부드럽게"], 320, 160, 90), fOut = PbAt(shots["부드럽게"], 320, 108, 90);
+                    Check("가장자리 부드럽게: 가장자리는 바탕 화면에 스며들고 가운데는 또렷하다", PbNear(fEdge, bg, 30) && fIn[2] > bg[2] + 20 && fIn[2] < 250 && PbNear(fMid, wht, 3) && PbNear(fOut, bg, 2), "가장자리 " + PbSay(fEdge) + " · 조금 안 " + PbSay(fIn) + " · 가운데 " + PbSay(fMid));
+                    int[] cRim = PbAt(shots["동그라미부드럽게"], 320, 114, 90), cMid = PbAt(shots["동그라미부드럽게"], 320, 160, 90), cCorner = PbAt(shots["동그라미부드럽게"], 320, 116, 46);
+                    Check("동그랗게 + 가장자리 부드럽게: 둘레가 스며들고 원 밖은 바탕 화면이다", PbNear(cRim, bg, 40) && PbNear(cMid, wht, 3) && PbNear(cCorner, bg, 2), "둘레 " + PbSay(cRim) + " · 가운데 " + PbSay(cMid) + " · 모서리 " + PbSay(cCorner));
+                    foreach (var name in new[] { "보통", "밝게", "어둡게", "부드럽게", "동그라미부드럽게" }) SavePng(Path.Combine(P("videojob"), "pip_" + name + ".png"), 320, 180, shots[name]);
+                }
+
+                // 테두리: 바탕을 지웠거나 섞어 겹쳤거나 가장자리를 흐린 작은 화면에는 그리지 않는다
+                Check("테두리를 그리지 않는 경우: 초록 화면 지우기 · 겹치기 방식 · 가장자리 부드럽게", !new VItem { Kind = "pip" }.PipBare() && new VItem { Kind = "pip", Chroma = true }.PipBare() && new VItem { Kind = "pip", Blend = "screen" }.PipBare() && new VItem { Kind = "pip", Feather = 0.1 }.PipBare() && !new VItem { Kind = "pip", Blend = null }.PipBare(), "");
+
+                // 저장·불러오기
+                var keep = new VProject { Aspect = "16:9", SourceW = 320, SourceH = 180 };
+                keep.Clips.Add(new VClip { Kind = "color", Rgb = 0x6496C8, Dur = 2 });
+                keep.Items.Add(new VItem { Kind = "pip", Path = blackPic, Start = 0, End = 2, Blend = "multiply", Feather = 0.2 });
+                string json = keep.ToJson();
+                var back = VProject.FromJson(json).Items[0];
+                Check("저장했다 불러와도 겹치기 방식·가장자리 부드럽게가 남는다", back.Blend == "multiply" && Near(back.Feather, 0.2, 0.0001), back.Blend + " · " + back.Feather);
+                string old = json.Replace("\"Blend\":\"multiply\",", "").Replace("\"Feather\":0.2,", "");
+                var olden = old == json ? null : VProject.FromJson(old).Items[0];
+                Check("예전에 저장한 편집(이 값이 없는 것)은 '보통'·부드럽게 0으로 열린다", olden != null && VPx.BlendOf(olden.Blend) == 0 && olden.Feather == 0 && !olden.PipBare(), olden == null ? "지어낸 예전 저장글을 만들지 못함" : (olden.Blend ?? "(없음)") + " · " + olden.Feather);
+
+                // 설정 칸
+                w = OpenEditorOffscreen(moving, 1280, 760);
+                var item = new VItem { Kind = "pip", Path = blackPic, Start = 0, End = 2, X = 0.5, Y = 0.5, W = 0.3 };
+                w.ProjectForTest.Items.Add(item);
+                w.SelectForTest(item.Id);
+                Settle();
+                Check("작은 화면을 고르면 설정 칸에 '겹치기' 구역이 있다", w.SectionNamesForTest.Contains("겹치기"), string.Join(" · ", w.SectionNamesForTest));
+                Check("작은 화면을 골라도 바로가기 줄은 두 줄을 넘지 않는다", w.JumpHeightForTest < 70, w.JumpHeightForTest.ToString("0"));
+                var chips = PbFind<RadioButton>(w).Where(x => (x.Content as string) != null && Array.IndexOf(VideoEditor.BlendNames, (string)x.Content) >= 0).ToList();
+                Check("겹치기 방식 다섯 가지를 고를 수 있고 처음에는 '보통'이다", chips.Count == 5 && chips.Any(x => (string)x.Content == "보통" && x.IsChecked == true), string.Join(" · ", chips.Select(x => (string)x.Content + (x.IsChecked == true ? "✓" : ""))));
+                var bright = chips.FirstOrDefault(x => (string)x.Content == "밝게");
+                if (bright != null) bright.IsChecked = true;
+                Settle();
+                bool told = PbFind<TextBlock>(w).Any(x => x.Text != null && x.Text.StartsWith("밝게: 검은 곳이 사라져요"));
+                Check("'밝게'를 고르면 그 값이 들어가고 무엇을 하는지 한 줄로 알려 준다", item.Blend == "screen" && told, item.Blend + " · 설명 " + told);
+                // 글자 칸은 줄이 낱말 가운데서 끊기지 않게 보이지 않는 글자를 끼워 두므로, 글자만 모아 견준다
+                bool slider = PbFind<TextBlock>(w).Any(x => x.Text != null && new string(x.Text.Where(char.IsLetter).ToArray()) == "가장자리부드럽게") && PbFind<Slider>(w).Count > 0;
+                Check("설정 칸에 '가장자리 부드럽게' 조절이 있다", slider, "");
+                w.UndoForTest();
+                Settle();
+                Check("되돌리기로 겹치기 방식이 돌아온다", VPx.BlendOf(item.Blend) == 0 || VPx.BlendOf(w.ProjectForTest.Items.Where(x => x.Id == item.Id).Select(x => x.Blend).FirstOrDefault()) == 0, "");
+                if (bright != null) bright.IsChecked = true;
+                Settle();
+                w.ClickJumpForTest("겹치기");
+                Settle();
+                ShotWindow(w, "panel_pip_blend.png");
+            }
+            catch (Exception ex)
+            {
+                Check("작은 화면 겹치기 시험이 끝까지 돈다", false, ex.GetType().Name + ": " + ex.Message);
             }
             finally
             {
