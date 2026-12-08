@@ -244,7 +244,7 @@ namespace Bakkum
         {
             string src = Mt("가짜원본.bin");
             File.WriteAllBytes(src, new byte[100]);
-            var s = VMatte.Get(src);
+            var s = VMatte.Get(src, true);
             var a0 = new byte[8 * 6];
             var a1 = new byte[8 * 6];
             var a2 = new byte[8 * 6];
@@ -285,7 +285,9 @@ namespace Bakkum
             VMatte.CloseForTest();
             File.WriteAllBytes(src, new byte[101]);
             var other = VMatte.Get(src);
-            Check("캐시: 영상 파일이 바뀌면 새로 계산한다(예전 판을 쓰지 않는다)", other != null && other.File != file && other.Count == 0 && other.Missing(0, 1).Count == 1, "");
+            bool none = other == null;
+            other = VMatte.Get(src, true);
+            Check("캐시: 영상 파일이 바뀌면 새로 계산한다(예전 판을 쓰지 않는다. 그리기만 할 때는 빈 캐시 파일을 만들지 않는다)", none && other != null && other.File != file && other.Count == 0 && other.Missing(0, 1).Count == 1, "");
             VMatte.CloseForTest();
             File.Delete(src);
             Check("캐시: 영상 파일이 없으면 없다고 한다", VMatte.Get(src) == null && VMatte.At(src, 0.1, out w, out h) == null, "");

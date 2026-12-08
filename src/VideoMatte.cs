@@ -569,6 +569,12 @@ namespace Bakkum
 
         internal static Store Get(string path)
         {
+            return Get(path, false);
+        }
+
+        /// create: 캐시 파일이 없으면 만든다(계산을 시작할 때만. 그리거나 물어볼 때는 없는 파일을 만들지 않는다)
+        internal static Store Get(string path, bool create)
+        {
             if (string.IsNullOrEmpty(path)) return null;
             lock (Stores)
             {
@@ -595,6 +601,7 @@ namespace Bakkum
                     }
                     if (s != null) s.Dispose();
                     Stores.Remove(path);
+                    if (!create && !File.Exists(file)) return null;
                     if (!pruned)
                     {
                         pruned = true;
@@ -787,7 +794,7 @@ namespace Bakkum
             lock (Wants) all = Wants.Values.SelectMany(l => l).ToList();
             foreach (var w in all)
             {
-                var s = Get(w.Path);
+                var s = Get(w.Path, true);
                 if (s == null || s.Problem != null) continue;
                 var miss = s.Missing(w.A, w.B);
                 if (miss.Count == 0) continue;
