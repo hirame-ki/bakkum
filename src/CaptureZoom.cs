@@ -500,7 +500,46 @@ namespace Bakkum
         internal void Open()
         {
             sharp = SharpWindow.Fill(this, root, screen);
+            if (sharp) HookMenus();
             Show();
+        }
+
+        static bool menusHooked;
+
+        /// 글자 칸의 오른쪽 클릭 메뉴(잘라내기·복사·붙여넣기)는 WPF가 속에서 만들어 따로 뜨는 창으로 연다.
+        /// 모니터별 배율 창에서는 그런 창의 자리 셈이 어긋나므로, 메뉴가 열리는 순간 자리를 직접 정해 준다.
+        /// '열렸다'는 일은 창까지 올라오지 않아 메뉴 종류에 건다(한 번만 걸고, 모니터별 배율로 뜬 화면 확대 창의 메뉴만 손댄다).
+        static void HookMenus()
+        {
+            if (menusHooked) return;
+            menusHooked = true;
+            EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent, new RoutedEventHandler(MenuOpened));
+        }
+
+        static void MenuOpened(object s, RoutedEventArgs e)
+        {
+            var cm = s as ContextMenu;
+            var target = cm == null ? null : cm.PlacementTarget;
+            var z = target == null ? null : Window.GetWindow(target) as CaptureZoom;
+            if (z == null || !z.sharp) return;
+            bool? forced = z.MenuByKeyForTest;
+            bool byKey = forced != null ? forced.Value : InputManager.Current.MostRecentInputDevice is KeyboardDevice;
+            z.PlaceMenu(cm, byKey);
+        }
+
+        /// 메뉴 자리: 마우스로 열었으면 마우스 자리, 키(Shift+F10·메뉴 키)로 열었으면 글자 칸의 깜박이는 자리 바로 아래
+        void PlaceMenu(ContextMenu cm, bool byKey)
+        {
+            Point at = screen.ToDip(CaptureDesk.CursorNow());
+            var tb = textBox;
+            if (byKey && tb != null)
+            {
+                Rect c = tb.GetRectFromCharacterIndex(tb.CaretIndex);
+                at = tb.TranslatePoint(c.IsEmpty ? new Point(0, tb.ActualHeight) : c.BottomLeft, root);
+            }
+            cm.Placement = System.Windows.Controls.Primitives.PlacementMode.Absolute;
+            cm.HorizontalOffset = screen.Dip.X + at.X;
+            cm.VerticalOffset = screen.Dip.Y + at.Y;
         }
 
         CapInk NewInk()
@@ -1223,6 +1262,9 @@ namespace Bakkum
         {
             get { return sharp; }
         }
+
+        /// 글자 칸의 메뉴를 키로 연 것(true)·마우스로 연 것(false)으로 친다(정하지 않으면 마지막에 쓴 입력 장치로 안다)
+        internal bool? MenuByKeyForTest;
 
         /// 포커스를 빼앗지 않고 진짜 화면에 띄운다(얼린 그림이 화면에 픽셀 그대로 깔리는지 볼 때)
         internal void OpenQuietlyForTest()

@@ -33,6 +33,15 @@ namespace Bakkum
         [DllImport("user32.dll")]
         static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct WinEdges
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr hWnd, out WinEdges r);
+
         const ModifierKeys NoMods = ModifierKeys.None, Ctrl = ModifierKeys.Control, Shift = ModifierKeys.Shift, Alt = ModifierKeys.Alt;
 
         static void CaptureTests()
@@ -2070,11 +2079,16 @@ namespace Bakkum
                 else Check("화면 확대: 주 화면에서 1배로 띄운 얼린 그림이 화면에 픽셀 그대로 겹친다", mainShare > 0.99, "같은 픽셀 " + mainShare.ToString("0.0000") + " · 무늬 " + bestEdges);
 
                 var real = CaptureDesk.Layout().FirstOrDefault(x => SharpWindow.Needed(x));
-                if (real == null)
+                // 그런 모니터가 없으면 주 화면을 '배율이 다른 모니터'인 것처럼 꾸며 같은 길(모니터별 배율 창 + 배율 맞춤)을 돌려 본다.
+                // 그림·마우스 자리 셈은 똑같이 잴 수 있다. 윈도우가 창을 늘이거나 줄이는 일과 따로 뜨는 창(메뉴)의 자리는 진짜 모니터가 있어야 볼 수 있다.
+                bool pretend = real == null;
+                if (pretend)
                 {
-                    Cli.Print("       참고: 배율이 주 화면과 다른 모니터가 없어, 그런 모니터에서 화면 확대·그리기 화면이 또렷한지는 이 PC에서 볼 수 없었음");
-                    return;
+                    double t = MenuWindow.DpiScale() > 1.01 ? 1 : 1.25;
+                    real = new CaptureScreen { Device = main.Device, Real = m, Dip = new Rect(m.X / t, m.Y / t, m.Width / t, m.Height / t), Primary = true };
+                    Cli.Print("       참고: 배율이 주 화면과 다른 모니터가 없어, 주 화면을 배율 " + Math.Round(t * 100) + "% 모니터인 것처럼 꾸며 쟀음(진짜 그런 모니터에서의 모습과 메뉴 자리는 이 PC에서 볼 수 없었음)");
                 }
+                string tag = pretend ? "배율이 다른 모니터(주 화면에서 흉내): " : "배율이 다른 모니터: ";
                 Box r = real.Real;
                 byte[] px = SharpPattern(r.Width, r.Height);
                 var sc = CaptureDesk.Fake(new[] { r }, new[] { px }, 1).Screens[0];
@@ -2086,12 +2100,12 @@ namespace Bakkum
                 z = CaptureZoom.ForTest(sc, mid, "draw", 2, false);
                 z.OpenQuietlyForTest();
                 PumpUi(600);
-                Check("배율이 다른 모니터: 화면 확대·그리기 창이 모니터별 배율 창으로 뜬다", z.SharpForTest, where);
+                Check(tag + "화면 확대·그리기 창이 모니터별 배율 창으로 뜬다", z.SharpForTest, where);
                 var shot = CaptureDesk.GrabFrame(r);
                 // 안내 카드(아래쪽)를 피해 위쪽 70%를 통째로 견준다
                 long all1;
                 double share1 = PatternShare(shot, px, r.Width, 20, 20, r.Width - 20, (int)(r.Height * 0.7), new Rect(0, 0, r.Width, r.Height), 1, out all1);
-                Check("배율이 다른 모니터: 1배(화면에 그리기)에서는 1픽셀 무늬까지 그대로 보인다", shot.W == r.Width && shot.H == r.Height && share1 > 0.999, "같은 픽셀 " + share1.ToString("0.0000") + " · " + all1 + "픽셀");
+                Check(tag + "1배(화면에 그리기)에서는 1픽셀 무늬까지 그대로 보인다", shot.W == r.Width && shot.H == r.Height && share1 > 0.999, "같은 픽셀 " + share1.ToString("0.0000") + " · " + all1 + "픽셀");
 
                 // 마우스 자리: 창의 실제 픽셀 a → b를 Ctrl(네모)로 끈다. 1배이므로 그린 네모가 바로 그 픽셀에 놓여야 한다.
                 var a = new Point(Math.Floor(r.Width * 0.30), Math.Floor(r.Height * 0.20));
@@ -2109,7 +2123,7 @@ namespace Bakkum
                     placed = Math.Abs(lx - a.X) < 0.6 && Math.Abs(ty - a.Y) < 0.6 && Math.Abs(rx - b.X) < 0.6 && Math.Abs(by - b.Y) < 0.6;
                     at = Math.Round(lx, 1) + "," + Math.Round(ty, 1) + " → " + Math.Round(rx, 1) + "," + Math.Round(by, 1) + " (바라는 값 " + a.X + "," + a.Y + " → " + b.X + "," + b.Y + ")";
                 }
-                Check("배율이 다른 모니터: 마우스로 끈 자리(실제 픽셀)에 그대로 그려진다", placed, at);
+                Check(tag + "마우스로 끈 자리(실제 픽셀)에 그대로 그려진다", placed, at);
                 PumpUi(300);
                 shot = CaptureDesk.GrabFrame(r);
                 // 네모의 네 변 가운데는 빨강, 변에서 15픽셀 바깥은 무늬 그대로(회색)
@@ -2119,12 +2133,15 @@ namespace Bakkum
                 int reds = 0, clean = 0;
                 foreach (var q in on) if (IsRed(shot.Px[q[1] * r.Width + q[0]])) reds++;
                 foreach (var q in off) if (!IsRed(shot.Px[q[1] * r.Width + q[0]])) clean++;
-                Check("배율이 다른 모니터: 그린 네모가 화면에서도 그 픽셀에 보인다", reds == 4 && clean == 4, "변 위 빨강 " + reds + "/4 · 바깥 깨끗 " + clean + "/4");
+                Check(tag + "그린 네모가 화면에서도 그 픽셀에 보인다", reds == 4 && clean == 4, "변 위 빨강 " + reds + "/4 · 바깥 깨끗 " + clean + "/4");
                 var bytes = new byte[shot.Px.Length * 4];
                 Buffer.BlockCopy(shot.Px, 0, bytes, 0, bytes.Length);
                 string path = P("capture_sharp_zoom.png");
                 SavePng(path, shot.W, shot.H, bytes);
                 Check("창 그림 capture_sharp_zoom.png(지어낸 화면 위의 화면에 그리기)", new FileInfo(path).Length > 4000, shot.W + "×" + shot.H);
+
+                // 글자 칸(T)의 오른쪽 클릭 메뉴: 따로 뜨는 창이라 모니터별 배율 창에서는 자리를 직접 받는다. 메뉴 창이 실제로 놓인 픽셀을 잰다.
+                if (!pretend) ZoomMenuChecks(z, real);
                 z.Close();
                 z = null;
                 PumpUi(100);
@@ -2142,7 +2159,7 @@ namespace Bakkum
                 {
                     long all2;
                     double share2 = PatternShare(shot, px, r.Width, 20, 20, r.Width - 20, (int)(r.Height * 0.7), v, 2, out all2);
-                    Check("배율이 다른 모니터: 2배 확대(또렷한 네모)는 그림 한 픽셀이 화면 2×2 픽셀로 보인다", share2 > 0.999, "같은 픽셀 " + share2.ToString("0.0000") + " · " + all2 + "픽셀 · 보는 곳 " + v.X + "," + v.Y);
+                    Check(tag + "2배 확대(또렷한 네모)는 그림 한 픽셀이 화면 2×2 픽셀로 보인다", share2 > 0.999, "같은 픽셀 " + share2.ToString("0.0000") + " · " + all2 + "픽셀 · 보는 곳 " + v.X + "," + v.Y);
                 }
             }
             catch (Exception ex)
@@ -2151,6 +2168,7 @@ namespace Bakkum
             }
             finally
             {
+                CapInk.NoFocusForTest = false;
                 if (z != null)
                 {
                     try { z.Close(); }
@@ -2158,6 +2176,93 @@ namespace Bakkum
                 }
                 PumpUi(150);
             }
+        }
+
+        /// 배율이 다른 모니터에 뜬 화면에 그리기 창 z에서 글자 칸(T)의 메뉴가 놓이는 자리를 잰다
+        static void ZoomMenuChecks(CaptureZoom z, CaptureScreen real)
+        {
+            CapInk.NoFocusForTest = true;
+            Box r = real.Real;
+            z.MovedTo(z.RootPointForTest(new Point(Math.Floor(r.Width * 0.45), Math.Floor(r.Height * 0.60))), false);
+            z.HandleKey(Key.T, NoMods);
+            PumpUi(200);
+            var box = z.TextBoxForTest;
+            var layer = z.Content as UIElement;
+            if (box == null || layer == null) Check("배율이 다른 모니터: 글자 칸이 열린다", false, null);
+            else
+            {
+                box.Text = "abc";
+                box.CaretIndex = 3;
+                PumpUi(100);
+                // 키로 열면 깜박이는 자리 바로 아래
+                z.MenuByKeyForTest = true;
+                Point caret = box.TranslatePoint(box.GetRectFromCharacterIndex(3).BottomLeft, layer);
+                var wantKey = new Point(r.X + caret.X * real.Scale, r.Y + caret.Y * real.Scale);
+                Point gotKey;
+                bool openedKey = OpenBoxMenu(box, -1, -1, out gotKey);
+                Check("배율이 다른 모니터: 글자 칸의 메뉴를 키로 열면 깜박이는 자리 바로 아래에 뜬다", openedKey && Math.Abs(gotKey.X - wantKey.X) <= 6 && Math.Abs(gotKey.Y - wantKey.Y) <= 6,
+                    openedKey ? "메뉴 " + gotKey.X + "," + gotKey.Y + " · 바라는 자리 " + Math.Round(wantKey.X) + "," + Math.Round(wantKey.Y) : "메뉴가 열리지 않음");
+                // 마우스로 열면 마우스 자리(마우스가 마침 이 모니터 안쪽에 있을 때만 잰다. 가장자리에서는 메뉴가 화면 안으로 밀린다)
+                Point cur = CaptureDesk.CursorNow();
+                if (cur.X >= r.X && cur.Y >= r.Y && cur.X < r.Right - 500 && cur.Y < r.Bottom - 300)
+                {
+                    z.MenuByKeyForTest = false;
+                    Point gotMouse;
+                    bool openedMouse = OpenBoxMenu(box, 1, 1, out gotMouse);
+                    Check("배율이 다른 모니터: 글자 칸의 메뉴를 마우스로 열면 마우스 자리에 뜬다", openedMouse && Math.Abs(gotMouse.X - cur.X) <= 6 && Math.Abs(gotMouse.Y - cur.Y) <= 6,
+                        openedMouse ? "메뉴 " + gotMouse.X + "," + gotMouse.Y + " · 마우스 " + cur.X + "," + cur.Y : "메뉴가 열리지 않음");
+                }
+                else Cli.Print("       참고: 마우스가 그 모니터 안쪽에 없어, 마우스로 연 메뉴의 자리는 재지 않았음(키로 연 자리만 잼)");
+                z.MenuByKeyForTest = null;
+                z.TextDoneForTest(false);
+            }
+        }
+
+        /// 글자 칸의 메뉴를 열어(left·top이 -1이면 키로 연 것) 메뉴 창의 왼쪽 위(실제 픽셀)를 재고 닫는다
+        static bool OpenBoxMenu(TextBox box, double left, double top, out Point at)
+        {
+            at = new Point();
+            var opening = (ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null, new object[] { box, true, left, top }, null);
+            opening.RoutedEvent = ContextMenuService.ContextMenuOpeningEvent;
+            box.RaiseEvent(opening);
+            PumpUi(300);
+            ContextMenu menu = null;
+            System.Windows.Interop.HwndSource host = null;
+            foreach (PresentationSource src in PresentationSource.CurrentSources)
+            {
+                var hs = src as System.Windows.Interop.HwndSource;
+                if (hs == null || hs.RootVisual == null) continue;
+                var todo = new Stack<DependencyObject>();
+                todo.Push(hs.RootVisual);
+                while (todo.Count > 0 && menu == null)
+                {
+                    var d = todo.Pop();
+                    var cm = d as ContextMenu;
+                    if (cm != null && cm.PlacementTarget == box && cm.IsOpen)
+                    {
+                        menu = cm;
+                        host = hs;
+                        break;
+                    }
+                    int n = VisualTreeHelper.GetChildrenCount(d);
+                    for (int i = 0; i < n && i < 4; i++) todo.Push(VisualTreeHelper.GetChild(d, i));
+                }
+                if (menu != null) break;
+            }
+            if (menu == null) return false;
+            IntPtr old = ScreenArea.UseRealPixels();
+            try
+            {
+                WinEdges e;
+                if (GetWindowRect(host.Handle, out e)) at = new Point(e.Left, e.Top);
+            }
+            finally
+            {
+                ScreenArea.Back(old);
+            }
+            menu.IsOpen = false;
+            PumpUi(100);
+            return true;
         }
 
         /// 지어낸 화면: 1픽셀 바둑판 · 3픽셀마다 세로줄 · 밋밋한 칸이 번갈아 놓인 회색 무늬(늘이거나 줄이면 바로 뭉개진다)
