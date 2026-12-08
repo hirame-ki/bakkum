@@ -320,7 +320,7 @@ var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isInter
             }
             var plainJob = RunJob("pdf", "go", new[] { plain }, null);
             string plainWords = PdfWords(Out1(plainJob));
-            Check("PDF로: 보통 HTML 문서는 예전처럼 글자 문서로(스크립트를 돌리지 않는다)", plainWords.Contains("문단입니다") && !plainWords.Contains("스크립트가 쓴 글") && plainJob.Notes.Count == 0, plainWords.Replace("\n", " / "));
+            Check("PDF로: 보통 HTML 문서도 브라우저가 그린 모양으로(글자는 글자로 남는다). 자세한 시험은 webdoc 묶음", plainWords.Contains("문단입니다") && plainWords.Contains("스크립트가 쓴 글") && plainJob.Notes.Any(n => n.Contains("브라우저가 그린 모양")),plainWords.Replace("\n", " / "));
 
             // ── 주소로 넘기는 슬라이드: 다른 키 찾기, 조각, 한 바퀴 ──
             cap = WebShoot("hash", hashDeck, out sec);

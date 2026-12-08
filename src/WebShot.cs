@@ -173,27 +173,43 @@ namespace Bakkum
         public static WebShot Open(Job job)
         {
             var list = Installed();
-            foreach (string exe in list)
+            // 브라우저가 스스로 업데이트하는 중이거나 PC가 바쁠 때는 한 번 켜지지 않기도 한다(2026-12-05 이 PC의 Edge).
+            // 깔린 브라우저를 모두 켜 보고도 안 되면 잠깐 쉬었다가 한 번 더 돌아본다.
+            for (int round = 0; round < 2; round++)
             {
-                if (job != null) job.Check();
-                WebShot w = null;
-                try
+                if (round > 0)
                 {
-                    w = new WebShot(exe);
-                    if (job != null) w.Cancelled = () => job.Cancelled;
-                    w.Attach();
-                    return w;
+                    if (list.Count == 0) break;
+                    for (int i = 0; i < 12; i++)
+                    {
+                        if (job != null) job.Check();
+                        Thread.Sleep(100);
+                    }
                 }
-                catch (OperationCanceledException)
+                foreach (string exe in list)
                 {
-                    if (w != null) w.Dispose();
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    // 학교에서 관리하는 PC는 창 없는 방식이나 개발자 도구를 막아 둔 곳이 있다. 다음 브라우저로 넘어간다.
-                    Log.Write("브라우저 켜기 실패(" + NameOf(exe) + "): " + ex.GetType().Name);
-                    if (w != null) w.Dispose();
+                    if (job != null) job.Check();
+                    WebShot w = null;
+                    try
+                    {
+                        w = new WebShot(exe);
+                        if (job != null) w.Cancelled = () => job.Cancelled;
+                        w.Attach();
+                        if (round > 0) Log.Write("브라우저를 다시 켜서 됨(" + NameOf(exe) + ")");
+                        return w;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        if (w != null) w.Dispose();
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        // 학교에서 관리하는 PC는 창 없는 방식이나 개발자 도구를 막아 둔 곳이 있다. 다음 브라우저로 넘어간다.
+                        // 까닭(closed·crashed·시킨 일 이름)도 적는다. 파일 이름이나 주소는 들어 있지 않다.
+                        Log.Write("브라우저 켜기 실패(" + NameOf(exe) + "): " + ex.GetType().Name + (ex is WebShotException || ex is TimeoutException ? " " + ex.Message : ""));
+                        if (w != null) w.Dispose();
+                    }
                 }
             }
             throw new UserFacingException(MissingMessage);
@@ -598,10 +614,28 @@ namespace Bakkum
             return DataOf(Raw("Page.captureScreenshot", "{\"format\":\"png\",\"optimizeForSpeed\":" + (fast ? "true" : "false") + ",\"clip\":{\"x\":" + n(x) + ",\"y\":" + n(y) + ",\"width\":" + n(w) + ",\"height\":" + n(h) + ",\"scale\":1}}", true, 60000));
         }
 
+        /// 화면용 모양(screen)으로 볼지 인쇄용 모양(print)으로 볼지. 빈 글이면 브라우저가 정한 대로(인쇄할 때는 인쇄용).
+        public void SetMedia(string media)
+        {
+            Call("Emulation.setEmulatedMedia", "{\"media\":" + Json.Str(media ?? "") + "}");
+        }
+
+        /// 지금 쪽을 인쇄하듯 PDF로(글자는 글자로 남는다). 크기와 여백은 인치, scale은 쪽에 그릴 배율(0.1~2).
+        /// 머리글·바닥글(파일 주소·날짜)은 넣지 않고, 바탕색·바탕 그림은 넣는다.
+        public byte[] PrintPdf(double paperW, double paperH, double top, double bottom, double left, double right, double scale, bool cssPageSize)
+        {
+            Func<double, string> n = v => v.ToString("0.####", CultureInfo.InvariantCulture);
+            string prms = "{\"printBackground\":true,\"displayHeaderFooter\":false,\"paperWidth\":" + n(paperW) + ",\"paperHeight\":" + n(paperH)
+                + ",\"marginTop\":" + n(top) + ",\"marginBottom\":" + n(bottom) + ",\"marginLeft\":" + n(left) + ",\"marginRight\":" + n(right)
+                + ",\"scale\":" + n(Math.Max(0.1, Math.Min(2, scale))) + ",\"preferCSSPageSize\":" + (cssPageSize ? "true" : "false") + "}";
+            return DataOf(Raw("Page.printToPDF", prms, true, 180000));
+        }
+
         public void Dispose()
         {
             if (disposed) return;
             disposed = true;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 if (!closed) Post("Browser.close", null);
@@ -610,6 +644,8 @@ namespace Bakkum
             // 닫으라는 말을 듣고 스스로 꺼지기를 잠깐 기다린다. 통로를 닫아도 꺼진다. 그래도 남으면 아랫 프로세스까지 끝낸다.
             bool gone = false;
             try { gone = proc == null || proc.WaitForExit(2500); } catch { }
+            long t1 = clock.ElapsedMilliseconds;
+            bool first = gone;
             try { send.Dispose(); } catch { }
             try
             {
@@ -627,8 +663,9 @@ namespace Bakkum
                 }
             }
             catch { }
+            long t2 = clock.ElapsedMilliseconds;
             // 브라우저의 아랫 프로세스가 파일을 놓을 때까지 잠깐 걸린다. 못 지운 것은 다음에 켤 때 치운다(Sweep).
-            for (int i = 0; i < 10; i++)
+            for (int i = 0; i < 25; i++)
             {
                 try
                 {
@@ -641,7 +678,11 @@ namespace Bakkum
                     Thread.Sleep(150);
                 }
             }
+            StatClose = "닫기 " + t1 + "ms(" + (first ? "스스로 꺼짐" : "안 꺼짐") + ") · 끝내기 " + (t2 - t1) + "ms · 프로필 지우기 " + (clock.ElapsedMilliseconds - t2) + "ms";
         }
+
+        /// 마지막으로 브라우저를 닫는 데 걸린 시간(시험에서 본다)
+        internal static string StatClose = "";
     }
 
     /// 브라우저가 알린 실패(쪽이 죽었다, 시킨 일을 못 했다). 사용자에게 보일 말은 부르는 쪽이 정한다.

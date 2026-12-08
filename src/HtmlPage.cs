@@ -77,44 +77,98 @@ namespace Bakkum
             return files != null && files.Count > 0 && files.All(f => IsHtml(f) && LooksLikeSlides(f));
         }
 
-        static int Count(string text, string word)
+        static int Count(string text, string word, int from)
         {
             int n = 0;
-            for (int i = text.IndexOf(word, StringComparison.Ordinal); i >= 0; i = text.IndexOf(word, i + word.Length, StringComparison.Ordinal)) n++;
+            for (int i = text.IndexOf(word, StringComparison.Ordinal); i >= 0; i = text.IndexOf(word, i + word.Length, StringComparison.Ordinal))
+                if (i + word.Length > from) n++;
             return n;
         }
 
         static readonly System.Text.RegularExpressions.Regex SlideClass = new System.Text.RegularExpressions.Regex("class\\s*=\\s*[\"'][^\"']*\\b(slides?|page|step)\\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
-        /// 슬라이드로 만든 HTML인지 파일 글만 보고 가린다(스크립트를 돌리지 않는다).
-        /// 'PDF로'에서 보통 웹 문서는 예전처럼 글자 문서로 바꾸고(스크립트를 돌리지 않고 바깥 주소도 읽지 않는다),
-        /// 슬라이드일 때만 브라우저로 화면을 찍으려고 쓴다.
-        public static bool LooksLikeSlides(string file)
+        /// 파일 글에서 읽어 낸 것(스크립트를 돌리지 않고 안다)
+        sealed class Hints
         {
-            string t;
+            public bool Slides, FourThree, PrintCss;
+            public long Length;
+            public DateTime Written;
+        }
+
+        static readonly Dictionary<string, Hints> hintCache = new Dictionary<string, Hints>(StringComparer.OrdinalIgnoreCase);
+
+        /// 파일을 끝까지 조금씩 읽으며 표시를 찾는다. 그림·글꼴을 파일 안에 넣은 HTML은 몇 MB가 넘고 넘기는 스크립트가 맨 끝에 있어서
+        /// 앞부분만 보면 슬라이드를 놓친다(2026-12-07 제보: 2.15MB 슬라이드가 글자 문서로 나왔다. 그때는 앞 2MB만 봤다).
+        static Hints Scan(string file)
+        {
+            var h = new Hints();
             try
             {
-                using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                var fi = new FileInfo(file);
+                h.Length = fi.Length;
+                h.Written = fi.LastWriteTimeUtc;
+                lock (hintCache)
                 {
-                    var buf = new byte[(int)Math.Min(fs.Length, 2 * 1024 * 1024)];
-                    int n = fs.Read(buf, 0, buf.Length);
-                    // 작은따옴표로 쓴 것도 같게 본다
-                    t = Encoding.UTF8.GetString(buf, 0, n).ToLowerInvariant().Replace('\'', '"');
+                    Hints got;
+                    if (hintCache.TryGetValue(file, out got) && got.Length == h.Length && got.Written == h.Written) return got;
+                }
+                const int Chunk = 1 << 20, Keep = 512;
+                // 한도는 256MB(그보다 큰 HTML은 앞쪽만 본다)
+                long left = 256L << 20;
+                bool tool = false, reveal1 = false, reveal2 = false, script = false, keys = false, screens = false, ratio = false, print = false;
+                int marked = 0, sections = 0;
+                string tail = "";
+                var dec = Encoding.UTF8.GetDecoder();
+                using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan))
+                {
+                    var buf = new byte[Chunk];
+                    var chars = new char[Chunk + 8];
+                    while (left > 0)
+                    {
+                        int n = fs.Read(buf, 0, (int)Math.Min(buf.Length, left));
+                        if (n <= 0) break;
+                        left -= n;
+                        int got = dec.GetChars(buf, 0, n, chars, 0);
+                        // 작은따옴표로 쓴 것도 같게 본다. 앞 덩어리의 끝을 조금 이어 붙여 덩어리 사이에 걸친 낱말도 찾는다.
+                        string t = tail + new string(chars, 0, got).ToLowerInvariant().Replace('\'', '"');
+                        int from = tail.Length;
+                        // 널리 쓰는 슬라이드 도구의 표시
+                        if (!tool) tool = t.Contains("slide-engine") || t.Contains("id=\"impress\"") || t.Contains("marpit") || t.Contains("bespoke") || t.Contains("remark.create(") || t.Contains("remark-slide");
+                        if (!reveal1) reveal1 = t.Contains("class=\"reveal\"");
+                        if (!reveal2) reveal2 = t.Contains("class=\"slides\"");
+                        if (!script) script = t.Contains("<script");
+                        if (!keys) keys = t.Contains("arrowright") || t.Contains("arrowleft") || t.Contains("keycode") || t.Contains("pagedown");
+                        if (!screens) screens = t.Contains("scroll-snap") || t.Contains("100vh") || t.Contains("100dvh") || t.Contains("100svh");
+                        if (!ratio) ratio = t.Contains("data-ratio=\"4:3\"");
+                        if (!print) print = t.Contains("@media print") || t.Contains("@page");
+                        if (marked < 1000)
+                            foreach (System.Text.RegularExpressions.Match m in SlideClass.Matches(t))
+                                if (m.Index + m.Length > from) marked++;
+                        if (sections < 1000) sections += Count(t, "<section", from);
+                        tail = t.Length > Keep ? t.Substring(t.Length - Keep) : t;
+                    }
+                }
+                h.FourThree = ratio;
+                h.PrintCss = print;
+                // 장 표시가 여럿이고 키로 넘기거나, 화면만 한 덩어리가 여럿이면 슬라이드로 본다
+                h.Slides = tool || (reveal1 && reveal2) || (script && keys && (marked >= 2 || sections >= 2)) || (screens && (marked >= 2 || sections >= 3));
+                lock (hintCache)
+                {
+                    if (hintCache.Count > 64) hintCache.Clear();
+                    hintCache[file] = h;
                 }
             }
-            catch (IOException) { return false; }
-            catch (UnauthorizedAccessException) { return false; }
-            // 널리 쓰는 슬라이드 도구의 표시
-            if (t.Contains("slide-engine") || (t.Contains("class=\"reveal\"") && t.Contains("class=\"slides\"")) || t.Contains("id=\"impress\"") || t.Contains("marpit") || t.Contains("bespoke")
-                || t.Contains("remark.create(") || t.Contains("remark-slide")) return true;
-            bool script = t.Contains("<script");
-            bool keys = t.Contains("arrowright") || t.Contains("arrowleft") || t.Contains("keycode") || t.Contains("pagedown");
-            bool screens = t.Contains("scroll-snap") || t.Contains("100vh") || t.Contains("100dvh") || t.Contains("100svh");
-            int marked = SlideClass.Matches(t).Count, sections = Count(t, "<section");
-            // 장 표시가 여럿이고 키로 넘기거나, 화면만 한 덩어리가 여럿이면 슬라이드로 본다
-            if (script && keys && (marked >= 2 || sections >= 2)) return true;
-            if (screens && (marked >= 2 || sections >= 3)) return true;
-            return false;
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return h;
+        }
+
+        /// 슬라이드로 만든 HTML인지 파일 글만 보고 가린다(스크립트를 돌리지 않는다).
+        /// 'AI로 → PPT 만들기'에 놓았을 때 먼저 물을지, 'PDF로'에서 넘기는 키를 눌러 볼지 정할 때 쓴다.
+        /// 여기서 놓친 슬라이드는 브라우저로 연 뒤 화면 모양을 보고 다시 가린다(ToPdf).
+        public static bool LooksLikeSlides(string file)
+        {
+            return Scan(file).Slides;
         }
 
         // 쪽에 먼저 심는 도우미. 문서의 스크립트보다 먼저 돈다.
@@ -292,8 +346,10 @@ namespace Bakkum
     return el && !el.closest('a, button, input, textarea, select, video, audio, summary, label, [contenteditable]') ? '1' : '0';
   };
   // ── 스크롤로 넘기는 쪽 ──
-  B.scroll = function () {
+  // min: 안쪽 칸이 화면의 이만큼은 차지해야 '쪽을 스크롤하는 칸'으로 본다(찍을 때는 0.8, 인쇄하듯 PDF로 만들 때는 좁은 너비에서도 찾도록 낮춘다)
+  B.scroll = function (min) {
     dims();
+    min = min || 0.8;
     var se = document.scrollingElement || document.documentElement;
     function no(v) { return v === 'hidden' || v === 'clip'; }
     function axisOf(el, doc) {
@@ -309,7 +365,7 @@ namespace Bakkum
         if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll') y = false;
         if (cs.overflowX !== 'auto' && cs.overflowX !== 'scroll') x = false;
         var r = el.getBoundingClientRect();
-        if (r.width < W * 0.8 || r.height < H * 0.8) return '';
+        if (r.width < W * min || r.height < H * min) return '';
       }
       return y ? 'y' : x ? 'x' : '';
     }
@@ -349,10 +405,12 @@ namespace Bakkum
     })(doc ? document.body : target, 0);
     var secs = null, cover = 0;
     groups.forEach(function (g) { var s = 0; g.forEach(function (x) { s += x.len; }); if (s > cover) { cover = s; secs = g; } });
-    var stops = [], maxPos = Math.max(0, total - view);
+    var stops = [], maxPos = Math.max(0, total - view), one = 0, many = 0, fit = 0;
     if (secs && cover >= total * 0.6) {
       secs.forEach(function (x) {
         var parts = x.len > view * 1.3 ? Math.ceil(x.len / view - 0.15) : 1;
+        if (parts === 1) one++; else many++;
+        if (Math.abs(x.len - view) <= view * 0.08) fit++;
         for (var k = 0; k < parts; k++) {
           var p = x.a + k * view;
           if (k > 0 && k === parts - 1) p = x.a + x.len - view;
@@ -361,7 +419,7 @@ namespace Bakkum
         }
       });
     }
-    return JSON.stringify({ axis: ax, view: view, total: total, frame: frame, sections: stops });
+    return JSON.stringify({ axis: ax, view: view, total: total, frame: frame, sections: stops, one: one, many: many, fit: fit });
   };
   function boxes() {
     var out = [], sc = B._sc, se = document.scrollingElement || document.documentElement, doc = sc === se;
@@ -397,6 +455,112 @@ namespace Bakkum
     }
     return String(cut - from >= span * 0.5 ? Math.floor(cut) : want);
   };
+  // ── 보통 문서(인쇄하듯 PDF로) ──
+  // 내용이 놓인 가로 범위, 가로 넘침, 화면 너비에 따라 모양을 바꾸는 규칙(@media … width)과 인쇄용 규칙(@media print · @page)이 있는지.
+  B.doc = function () {
+    dims();
+    var L = W, R = 0, n = 0, all = document.body ? document.body.getElementsByTagName('*') : [];
+    for (var i = 0; i < all.length && i < 20000; i++) {
+      var e = all[i], tag = e.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' || tag === 'BR' || tag === 'HR') continue;
+      var leaf = !e.firstElementChild || /^(IMG|svg|SVG|CANVAS|VIDEO|TABLE|PRE|INPUT|BUTTON|SELECT|TEXTAREA)$/.test(tag);
+      if (!leaf) {
+        var own = false;
+        for (var t = e.firstChild; t; t = t.nextSibling) if (t.nodeType === 3 && t.nodeValue.trim()) { own = true; break; }
+        if (!own) continue;
+      }
+      var r = e.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || !shown(e)) continue;
+      if (getComputedStyle(e).position === 'fixed') continue;
+      n++;
+      if (r.left < L) L = Math.max(0, r.left);
+      if (r.right > R) R = r.right;
+    }
+    var se = document.scrollingElement || document.documentElement, media = 0, print = 0;
+    try {
+      [].forEach.call(document.styleSheets, function (s) {
+        try { if (s.media && /print/i.test(s.media.mediaText || '')) print++; } catch (e) {}
+        var rules;
+        try { rules = s.cssRules; } catch (e) { media++; return; }
+        (function scan(rs, depth) {
+          for (var i = 0; rs && i < rs.length && i < 5000; i++) {
+            var r = rs[i];
+            if (r.type === 4) {
+              var m = (r.conditionText || (r.media && r.media.mediaText) || '').toLowerCase();
+              if (m.indexOf('print') >= 0) print++;
+              if (m.indexOf('width') >= 0) media++;
+            } else if (r.type === 6) print++;
+            if (r.type !== 1 && r.cssRules && depth < 3) scan(r.cssRules, depth + 1);
+          }
+        })(rules, 0);
+      });
+    } catch (e) {}
+    if (n === 0) { L = 0; R = W; }
+    return JSON.stringify({ left: Math.round(L), right: Math.round(R), n: n, sw: se.scrollWidth, sh: se.scrollHeight, w: W, h: H, media: media, print: print });
+  };
+  // 인쇄하기 전에: 화면에 붙어 다니는 것(머리띠·떠 있는 단추)이 쪽마다 되풀이되지 않게 제자리에 한 번만 두고,
+  // 문서가 아니라 안쪽 칸이 스크롤되는 쪽은 그 칸을 펼쳐 내용이 한 쪽에서 잘리지 않게 한다.
+  // 화면을 다 덮는 것(바탕 그림)은 그대로 둔다(쪽마다 깔려야 한다).
+  B.flat = function () {
+    dims();
+    var n = 0, all = document.body ? document.body.getElementsByTagName('*') : [];
+    for (var i = 0; i < all.length && i < 30000; i++) {
+      var e = all[i], p = getComputedStyle(e).position;
+      if (p === 'sticky') { e.style.setProperty('position', 'static', 'important'); n++; }
+      else if (p === 'fixed') {
+        var r = e.getBoundingClientRect();
+        if (r.width >= W * 0.8 && r.height >= H * 0.8) continue;
+        e.style.setProperty('position', 'absolute', 'important'); n++;
+      }
+    }
+    // 카드·그림·표의 줄·제목이 쪽 사이에서 둘로 갈리지 않게 한다(반 쪽보다 큰 것은 어쩔 수 없이 나뉜다).
+    for (var k = 0; k < all.length && k < 30000; k++) {
+      var b = all[k], tag = b.tagName;
+      if (/^(IMG|svg|CANVAS|VIDEO|FIGURE|TR|PRE|BLOCKQUOTE|LI|H1|H2|H3|H4|H5|H6)$/.test(tag)) {
+        b.style.setProperty('break-inside', 'avoid', 'important');
+        if (tag.charAt(0) === 'H' && tag.length === 2) b.style.setProperty('break-after', 'avoid', 'important');
+        continue;
+      }
+      var cs = getComputedStyle(b);
+      if (cs.display === 'inline' || cs.display === 'contents' || cs.display === 'none') continue;
+      var boxed = parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== 'none' || !/rgba?\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor);
+      if (!boxed) continue;
+      var hh = b.getBoundingClientRect().height;
+      if (hh >= 24 && hh <= 520) b.style.setProperty('break-inside', 'avoid', 'important');
+    }
+    var se = document.scrollingElement || document.documentElement, sc = B._sc, body = document.body;
+    // 문서 대신 body가 스크롤되는 쪽(html·body 높이를 화면에 묶고 body에 overflow:auto)
+    if ((!sc || sc === se) && body && body.scrollHeight > body.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(body).overflowY)) sc = body;
+    if (sc && sc !== se && (B._ax === 'y' || sc === body)) {
+      for (var x = sc; x && x.style; x = x.parentElement) {
+        x.style.setProperty('height', 'auto', 'important');
+        x.style.setProperty('max-height', 'none', 'important');
+        x.style.setProperty('overflow', 'visible', 'important');
+        n++;
+      }
+    }
+    return String(n);
+  };
+  // 문서 바탕색이 종이 여백까지 깔리게 한다(어두운 문서 둘레에 흰 테가 생기지 않게). 넣은 색을 돌려준다(흰 바탕·바탕 그림이면 빈 글).
+  B.paper = function () {
+    function col(el) {
+      var m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/.exec(getComputedStyle(el).backgroundColor);
+      return m && m[4] !== '0' ? 'rgb(' + m[1] + ',' + m[2] + ',' + m[3] + ')' : '';
+    }
+    var c = col(document.documentElement) || (document.body ? col(document.body) : '');
+    if (!c || c === 'rgb(255,255,255)') return '';
+    var css = '@page{background-color:' + c + '}';
+    try {
+      var sh = new CSSStyleSheet();
+      sh.replaceSync(css);
+      document.adoptedStyleSheets = [].concat([].slice.call(document.adoptedStyleSheets || []), [sh]);
+    } catch (e) {
+      var st = document.createElement('style');
+      st.textContent = css;
+      (document.head || document.documentElement).appendChild(st);
+    }
+    return c;
+  };
   B.to = function (pos) {
     var sc = B._sc, se = document.scrollingElement || document.documentElement;
     if (!sc) return '0';
@@ -408,6 +572,8 @@ namespace Bakkum
 
         /// 마지막으로 찍은 파일에서 한 일의 수와 걸린 시간(시험에서 본다)
         internal static int StatAdvances, StatProbes, StatShots, StatPresses;
+        /// 마지막 HTML → PDF에서 단계마다 걸린 시간(시험에서 본다)
+        internal static string StatPdf = "";
         internal static long StatAdvanceMs, StatProbeMs, StatShotMs;
 
         internal static string Stats
@@ -663,20 +829,10 @@ namespace Bakkum
             public int FirstKey;
         }
 
-        /// 4:3으로 만든 슬라이드인지 파일 앞부분에서 본다(그러면 화면도 4:3으로 찍는다).
+        /// 4:3으로 만든 슬라이드인지 파일 글에서 본다(그러면 화면도 4:3으로 찍는다).
         static bool FourThree(string file)
         {
-            try
-            {
-                using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                {
-                    var buf = new byte[(int)Math.Min(fs.Length, 256 * 1024)];
-                    int n = fs.Read(buf, 0, buf.Length);
-                    string head = Encoding.UTF8.GetString(buf, 0, n);
-                    return head.IndexOf("data-ratio=\"4:3\"", StringComparison.OrdinalIgnoreCase) >= 0 || head.IndexOf("data-ratio='4:3'", StringComparison.OrdinalIgnoreCase) >= 0;
-                }
-            }
-            catch (IOException) { return false; }
+            return Scan(file).FourThree;
         }
 
         static WebShot Browser(Job job)
@@ -982,30 +1138,49 @@ namespace Bakkum
 
         // ── PDF ──
 
-        /// HTML 슬라이드를 장마다 한 쪽(화면 크기)씩 PDF로.
-        /// 됐으면 null. 슬라이드가 아니었으면 빈 글(부르는 쪽이 예전처럼 글자 문서로 만든다).
-        /// 브라우저로 만들지 못했으면 그 까닭(부르는 쪽이 글자만 옮기고 이 말을 알린다).
-        public static string SlidesToPdf(Job job, string file, string dst)
+        /// A4 한 쪽의 가로를 화면 점으로(96점 = 1인치)
+        const int A4Px = 794;
+        const double A4WIn = 8.2677, A4HIn = 11.6929;
+        /// 보통 문서를 볼 때의 화면 너비(노트북 화면쯤)와, 가로로 넘치는 문서를 한 쪽에 담을 때의 한도
+        const int DocWide = 1200, DocWidest = 1600;
+
+        /// HTML을 브라우저가 그린 모습 그대로 PDF로.
+        /// 슬라이드는 장마다 한 쪽(화면 크기, 모션이 다 끝난 모습), 보통 웹 문서는 인쇄하듯 A4 쪽으로 나눈다(글자는 글자로 남는다).
+        /// 됐으면 null. 브라우저로 만들지 못했으면 그 까닭(부르는 쪽이 글자·표만 옮기고 이 말을 알린다).
+        public static string ToPdf(Job job, string file, string dst)
         {
-            const string noBrowser = "브라우저를 켜지 못해 슬라이드 화면 대신 글자·표만 옮겼어요.";
-            if (!WebShot.Available) return noBrowser;
+            const string noBrowser = "브라우저(Edge·Chrome)를 켜지 못해 화면 모양 대신 글자·표만 옮겼어요. 다시 해 보면 될 수도 있어요.";
+            if (!WebShot.Available) return "이 PC에서 Edge·Chrome 같은 브라우저를 찾지 못해 화면 모양 대신 글자·표만 옮겼어요.";
             WebShot web;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             try { web = Browser(job); }
             catch (UserFacingException) { return noBrowser; }
+            string name = Util.ShortName(file) + ": ";
             try
             {
+                long tBrowser = clock.ElapsedMilliseconds;
                 var o = Open(job, web, file);
+                StatPdf = "브라우저 " + tBrowser + "ms · 열기 " + (clock.ElapsedMilliseconds - tBrowser) + "ms";
                 var cap = new WebCapture { ViewW = o.ViewW, ViewH = o.ViewH, Background = o.Background };
                 var sections = Json.A(o.Scroll, "sections");
-                if (o.Axis.Length > 0 && sections != null && sections.Length >= 2) Sections(job, web, file, o, cap, sections);
-                else if (o.Axis == "y") return "";
-                else Walk(job, web, file, cap, o.FirstKey);
-                // 한 장뿐이면 넘기지 못했거나 슬라이드가 아니다. 한 장만 담아 내용을 빠뜨리느니 글자 문서로 만든다.
-                if (cap.Slides.Count < 2) return "";
+                bool deck = LooksLikeSlides(file);
+                // 화면만 한 덩어리가 이어진 쪽: 덩어리가 거의 다 화면 높이에 맞춰져 있으면 스크롤 슬라이드, 길이가 제각각이면 구획을 나눈 보통 문서다.
+                int fit = Json.I(o.Scroll, "fit"), parts = Json.I(o.Scroll, "one") + Json.I(o.Scroll, "many");
+                bool screens = o.Axis.Length > 0 && sections != null && sections.Length >= 2 && (deck || (fit >= 2 && fit * 5 >= parts * 4));
+                if (screens) Sections(job, web, file, o, cap, sections);
+                else if (o.Axis == "y") return PrintDoc(job, web, file, dst);
+                else
+                {
+                    // 파일 글로는 몰라도, 열어 보니 화면만 한 덩어리가 여럿 겹쳐 있으면(한 장씩 보이는 슬라이드) 넘겨 본다.
+                    if (!deck && ReadProbe(web).Total < 2) return PrintDoc(job, web, file, dst);
+                    Walk(job, web, file, cap, o.FirstKey);
+                }
                 WaitEncoded(job, cap);
-                if (cap.Truncated) job.Note(Util.ShortName(file) + ": 너무 길어서 " + cap.Slides.Count + "장까지만 담았어요.");
+                if (cap.Slides.Count == 0) return "찍을 화면이 없는 HTML이라 글자·표만 옮겼어요.";
+                if (cap.Truncated) job.Note(name + "너무 길어서 " + cap.Slides.Count + "장까지만 담았어요.");
                 WriteScreens(job, cap, dst);
-                job.Note(Util.ShortName(file) + ": 슬라이드 " + cap.Slides.Count + "장을 화면 그대로 한 쪽씩 넣었어요. 모션은 다 끝난 모습이에요.");
+                if (cap.Slides.Count > 1) job.Note(name + "슬라이드 " + cap.Slides.Count + "장을 화면 그대로 한 쪽씩 넣었어요. 모션은 다 끝난 모습이에요.");
+                else job.Note(name + "넘길 장을 찾지 못해 보이는 화면 한 장만 넣었어요.");
                 return null;
             }
             catch (WebLooksException ex)
@@ -1015,18 +1190,123 @@ namespace Bakkum
             }
             catch (WebShotException ex)
             {
-                Log.Write("HTML 슬라이드 → PDF 실패: " + ex.Message);
+                Log.Write("HTML → PDF 실패: " + ex.Message);
                 job.ReleaseResources();
                 Conversions.TryDelete(dst);
-                return "브라우저가 이 슬라이드를 그리지 못해 글자·표만 옮겼어요.";
+                return "브라우저가 이 HTML을 그리지 못해 글자·표만 옮겼어요.";
             }
             catch (TimeoutException ex)
             {
-                Log.Write("HTML 슬라이드 → PDF 시간 초과: " + ex.Message);
+                Log.Write("HTML → PDF 시간 초과: " + ex.Message);
                 job.ReleaseResources();
                 Conversions.TryDelete(dst);
-                return "브라우저가 이 슬라이드를 그리는 데 너무 오래 걸려 글자·표만 옮겼어요.";
+                return "브라우저가 이 HTML을 그리는 데 너무 오래 걸려 글자·표만 옮겼어요.";
             }
+        }
+
+        sealed class DocShape
+        {
+            public int Left, Right, ScrollW, Media, Print, Count;
+        }
+
+        static DocShape Measure(WebShot web, int width)
+        {
+            web.SetViewport(width, 1080, 1);
+            Advance(web, 400, 5000);
+            var d = Json.Parse(web.Eval("__bk.doc()", 20000) ?? "{}") ?? new Dictionary<string, object>();
+            return new DocShape { Left = Json.I(d, "left"), Right = Json.I(d, "right"), ScrollW = Json.I(d, "sw"), Media = Json.I(d, "media"), Print = Json.I(d, "print"), Count = Json.I(d, "n") };
+        }
+
+        /// 보통 웹 문서를 인쇄하듯 PDF로. 브라우저의 '인쇄 → PDF로 저장'과 같은 길이라 글자를 고르고 찾을 수 있다.
+        /// 화면에서 보던 모양을 지키려고: 화면용 모양으로 그리고(인쇄용 모양을 따로 만든 문서는 그것을 따른다),
+        /// 바탕색·바탕 그림을 넣고, 화면 너비는 문서가 놓인 너비에 맞춘다(넓은 문서는 줄여서 한 쪽 너비에 담는다).
+        static string PrintDoc(Job job, WebShot web, string file, string dst)
+        {
+            string name = Util.ShortName(file) + ": ";
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            job.Report(Util.ShortName(file) + " · 쪽 나누는 중", -1);
+            // 1) 볼 너비 정하기. 너비에 따라 모양을 바꾸는 문서(@media … width)는 노트북 화면 너비에서 보고,
+            //    그렇지 않은 문서는 A4 너비에 그대로 들어가면 줄이지 않는다(글자가 작아지지 않게).
+            var wide = Measure(web, DocWide);
+            int layout;
+            DocShape at;
+            if (wide.Media == 0)
+            {
+                var narrow = Measure(web, A4Px);
+                if (narrow.ScrollW <= A4Px + 2)
+                {
+                    layout = A4Px;
+                    at = narrow;
+                }
+                else
+                {
+                    layout = Math.Max(A4Px, Math.Min(DocWidest, narrow.ScrollW));
+                    at = Measure(web, layout);
+                }
+            }
+            else if (wide.ScrollW > DocWide + 2)
+            {
+                layout = Math.Min(DocWidest, wide.ScrollW);
+                at = Measure(web, layout);
+            }
+            else
+            {
+                // 가운데에 모아 둔 문서는 양옆 빈 곳을 덜어 내 글자를 크게 한다
+                int gap = Math.Min(Math.Max(0, wide.Left), 48);
+                layout = Math.Max(A4Px, Math.Min(DocWide, Math.Max(wide.Right, 1) - Math.Max(0, wide.Left) + gap * 2));
+                at = layout == DocWide ? wide : Measure(web, layout);
+            }
+            long tWidth = clock.ElapsedMilliseconds;
+            // 2) 끝까지 한 번 내려갔다 온다: 화면에 들어와야 나타나는 것·늦게 받는 그림이 다 나오게.
+            var sc = Json.Parse(web.Eval("__bk.scroll(0.4)", 20000) ?? "{}") ?? new Dictionary<string, object>();
+            if ((Json.S(sc, "axis") ?? "") == "y")
+            {
+                int view = Math.Max(200, Json.I(sc, "view")), total = Json.I(sc, "total");
+                int step = Math.Max(view, (int)Math.Ceiling(total / 80.0));
+                for (int y = 0, n = 0; y < total && n < 90; y += step, n++)
+                {
+                    job.Check();
+                    ScrollTo(web, y);
+                }
+                ScrollTo(web, 0);
+            }
+            else
+            {
+                Advance(web, 1200, 6000);
+                Finish(web);
+            }
+            try { web.Eval("__bk.ready()", 12000); }
+            catch (TimeoutException) { Log.Write("글꼴·그림 기다리기 시간 초과(인쇄)"); }
+            long tWalk = clock.ElapsedMilliseconds;
+            // 3) 인쇄용 모양을 따로 만든 문서가 아니면 화면용 모양 그대로 그린다
+            bool ownPrint = Scan(file).PrintCss || at.Print > 0;
+            if (!ownPrint) web.SetMedia("screen");
+            try
+            {
+                web.Eval("__bk.flat()", 20000);
+                if (!ownPrint) web.Eval("__bk.paper()", 8000);
+                // 글이 종이 끝에 붙는 문서(양옆 여백이 없는 문서)는 양옆에 12mm를 둔다. 위아래는 늘 10mm.
+                double side = at.Left < 24 ? 0.47 : 0, edge = 0.39;
+                double scale = (A4WIn - side * 2) * 96 / layout;
+                job.Check();
+                byte[] pdf = web.PrintPdf(A4WIn, A4HIn, edge, edge, side, side, scale, ownPrint);
+                if (pdf == null || pdf.Length < 200) throw new WebShotException("empty pdf");
+                File.WriteAllBytes(dst, pdf);
+            }
+            finally
+            {
+                try { if (!ownPrint && web.Alive) web.SetMedia(""); }
+                catch (Exception ex) { Log.Write("화면용 모양 되돌리기 실패: " + ex.GetType().Name); }
+            }
+            StatPdf += " · 너비 " + layout + "(" + tWidth + "ms) · 내려가기 " + (tWalk - tWidth) + "ms · 인쇄 " + (clock.ElapsedMilliseconds - tWalk) + "ms";
+            int pages = 0;
+            try
+            {
+                using (var d = new WinPdfDoc(dst, null)) pages = d.PageCount;
+            }
+            catch (Exception ex) { Log.Write("인쇄한 PDF 쪽 수 읽기 실패: " + ex.GetType().Name); }
+            job.Note(name + "브라우저가 그린 모양 그대로 " + (pages > 0 ? pages + "쪽으로 " : "") + "나눠 넣었어요. 글자를 고르고 찾을 수 있어요.");
+            return null;
         }
 
         static void WriteScreens(Job job, WebCapture cap, string dst)
