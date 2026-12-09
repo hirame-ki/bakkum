@@ -112,6 +112,85 @@ namespace Bakkum
             }
         }
 
+        /// 화질 단계마다 원본의 초당 비트에 곱하는 여유. 다시 압축하면 조금 잃으니 원본보다 넉넉히 준다.
+        /// 잰 값(-Suites exportsize, 1080p·그래픽 인코더·원본과 견준 PSNR):
+        ///   글자 많은 수업 화면 — 1배 48.8dB · 1.2배 50.1 · 1.5배 51.6 · 2배 52.4 · 3배 52.8 · 옛 규칙(5.8배) 53.4
+        ///   무늬·움직임 많은 영상 — 1배 35.2dB · 1.2배 35.8 · 1.5배 36.4 · 2배 37.2 · 3배 37.8 (옛 규칙은 이 원본의 2.1배)
+        /// 1.5배를 넘으면 늘어나는 용량에 비해 화질이 거의 오르지 않아 중간을 1.5배로 잡았다.
+        internal static double SourceHeadroom(string q)
+        {
+            switch (QualityId(q))
+            {
+                case "max": return 2.5;
+                case "high": return 2.0;
+                case "low": return 1.2;
+                default: return 1.5;
+            }
+        }
+
+        /// 원본이 H.264가 아닐 때(HEVC·AV1·VP9처럼 같은 화질을 더 적은 비트로 담는 방식, 또는 모르는 방식) 더 곱하는 여유
+        internal const double OtherCodecHeadroom = 1.6;
+
+        /// 원본에 맞춘 값이 아무리 작아도 이보다 낮추지는 않는다(1080p·30장이면 약 0.31Mbps)
+        internal static double MinVideoBps(int w, int h, double fps)
+        {
+            return Math.Max(250000, w * (double)h * fps * 0.005);
+        }
+
+        /// 빠르게 돌린 조각은 장 사이의 움직임이 커져서 비트가 더 든다(2배 빠르기면 1.4배, 4배부터 2배). 속도 곡선은 가장 빠른 곳을 모르니 1.5배.
+        static double SpeedRoom(VClip c)
+        {
+            if (c.HasCurve) return 1.5 * Math.Max(1, Math.Min(2, Math.Sqrt(Math.Max(0.05, c.Speed))));
+            return c.Speed > 1 ? Math.Min(2, Math.Sqrt(c.Speed)) : 1;
+        }
+
+        /// 원본보다 크게 불어나지 않게(#128) 초당 비트를 원본에 맞춘다. ruleBps는 화면 크기·화질로 셈한 예전 값이고, 이 값보다 커지지는 않는다.
+        ///  - 영상 조각: 원본이 쓰던 초당 비트를 내보낼 크기·장수에 맞게 옮기고 여유를 곱한다. 여럿이면 가장 큰 값(가장 좋은 조각이 뭉개지지 않게).
+        ///  - 작은 화면(얹은 영상): 그 영상이 화면에서 차지하는 크기만큼의 몫을 더한다.
+        ///  - 사진 조각: 원본 비트라는 것이 없으니 그 시간만큼은 예전 값으로 셈한다(시간으로 나눈 평균).
+        ///  - 영상 조각이 없거나, 정보를 못 읽은 영상이 하나라도 있으면 예전 값 그대로.
+        internal static double FitToSource(VProject p, int w, int h, double fps, string quality, double ruleBps)
+        {
+            double room = 0, photoSec = 0, allSec = 0;
+            foreach (var c in p.Clips)
+            {
+                double len = c.Length;
+                allSec += len;
+                if (c.Kind == "photo") photoSec += len;
+                if (c.Kind != "video") continue;
+                var pr = VMedia.Probe(c.Path);
+                double r = pr == null ? 0 : SourceRoom(pr, w, h, fps, quality);
+                if (r <= 0) return ruleBps;
+                room = Math.Max(room, r * SpeedRoom(c));
+            }
+            if (room <= 0 || allSec <= 0) return ruleBps;
+            double pip = 0;
+            foreach (var it in p.Items)
+            {
+                if (it.Kind != "pip" || !VMedia.IsVideo(it.Path)) continue;
+                var pr = VMedia.Probe(it.Path);
+                if (pr == null || pr.Width <= 0 || pr.Height <= 0) return ruleBps;
+                // 작은 화면의 너비는 화면 너비에 대한 비율이고, 높이는 그 영상의 비율을 따른다
+                double pw = Math.Max(16, Math.Min(1, Math.Max(0.02, it.W)) * w), ph = pw * pr.Height / pr.Width;
+                double r = SourceRoom(pr, (int)pw, (int)Math.Max(16, Math.Min(h, ph)), fps, quality);
+                if (r <= 0) return ruleBps;
+                pip = Math.Max(pip, r);
+            }
+            room = Math.Max(MinVideoBps(w, h, fps), room + pip);
+            if (room >= ruleBps) return ruleBps;
+            return (room * (allSec - photoSec) + ruleBps * photoSec) / allSec;
+        }
+
+        /// 영상 하나가 쓰던 초당 비트를 내보낼 크기(w×h)·장수에 맞게 옮긴 천장. 화소·장수가 줄어도 비트는 그보다 덜 줄여야 해서 0.75제곱으로 옮긴다. 모르면 0.
+        internal static double SourceRoom(MediaProbe pr, int w, int h, double fps, string quality)
+        {
+            double src = pr.VideoBitrate, sfps = pr.Fps;
+            if (src <= 0 || pr.Width <= 0 || pr.Height <= 0 || sfps <= 1) return 0;
+            double pixels = w * (double)h / (pr.Width * (double)pr.Height);
+            double frames = fps / sfps;
+            return src * Math.Pow(pixels, 0.75) * Math.Pow(frames, 0.75) * SourceHeadroom(quality) * (pr.IsH264 ? 1 : OtherCodecHeadroom);
+        }
+
         static int SourceShort(VProject p)
         {
             int best = 0;
@@ -217,8 +296,9 @@ namespace Bakkum
             plan.W = w;
             plan.H = h;
             plan.Fps = Math.Round(fps * 1000) / 1000;
-            double bps = w * (double)h * plan.Fps * density;
-            plan.VideoBps = (uint)Math.Max(floor, Math.Min(cap, bps));
+            double bps = Math.Max(floor, Math.Min(cap, w * (double)h * plan.Fps * density));
+            // 원본보다 크게 불어나지 않게(#128): 가볍게 압축된 원본이면 화면 크기로 셈한 값 대신 원본에 맞춘 값을 쓴다(화질 단계의 바닥보다도 먼저).
+            plan.VideoBps = (uint)FitToSource(p, w, h, plan.Fps, quality, bps);
             string tag = e.Preset == "reels" ? "_릴스" : e.Preset == "shorts" ? "_쇼츠" : e.Preset == "youtube" ? "_유튜브" : e.Preset == "kakao" ? "_카톡" : "_편집";
             plan.Output = OutputFor(p, ".mp4", tag);
             return plan;

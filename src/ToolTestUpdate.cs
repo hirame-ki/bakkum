@@ -98,7 +98,7 @@ namespace Bakkum
         static void UpdateTests()
         {
             Cli.Print("[새 버전]");
-            Check("버전 비교", Updater.IsNewer("0.2.1", "0.2.0") && Updater.IsNewer("0.10.0", "0.9.9") && Updater.IsNewer("1.0", "0.9.9")
+            Check("버전 비교", Updater.IsNewer("0.2.1", "0.2.0") && Updater.IsNewer("0.10.0", "0.9.9") && Updater.IsNewer("0.4.10", "0.4.9") && !Updater.IsNewer("0.4.9", "0.4.10") && Updater.IsNewer("1.0", "0.9.9")
                 && !Updater.IsNewer("0.2.0", "0.2.0") && !Updater.IsNewer("0.2", "0.2.0") && !Updater.IsNewer("0.1.9", "0.2.0") && !Updater.IsNewer("abc", "0.2.0"), null);
             int polled = 0;
             Check("다시 켜지면 더 기다리지 않는다", Updater.CameBack(() => ++polled >= 3, () => false, 1, 50) && polled == 3, polled.ToString());

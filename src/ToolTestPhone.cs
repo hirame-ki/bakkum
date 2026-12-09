@@ -869,6 +869,8 @@ namespace Bakkum
             var pr = Probe(src);
             Check("HEVC: 이 PC의 인코더로 진짜 HEVC 세로 영상을 만들었다", hevc && pr != null && pr.HasVideo && pr.HasAudio, (hw ? "그래픽 인코더" : "CPU 인코더") + " · " + Say(pr) + " · 돌림 " + (pr == null ? 0 : pr.Rotation) + "°");
             if (!hevc || pr == null) return;
+            // 내보내기 용량(#128): 압축 방식을 읽어 H.264가 아니면 여유를 더 준다
+            Check("HEVC: 압축 방식을 읽는다(H.264가 아님)", !pr.IsH264 && (pr.VideoCodec == "HEVC" || pr.VideoCodec == "HVC1" || pr.VideoCodec == "hvc1" || pr.VideoCodec == "hev1") && pr.VideoBitrate > 0, "'" + pr.VideoCodec + "' · " + (pr.VideoBitrate / 1e6).ToString("0.00") + "Mbps");
             foreach (bool gpu in new[] { true, false })
             {
                 bool ok = false;

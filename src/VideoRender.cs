@@ -901,6 +901,12 @@ namespace Bakkum
             }
         }
 
+        /// 시험용: 파일 없이 정보만 넣어 둔다(내보내기 용량 셈 시험). 끝나면 Forget으로 지운다.
+        internal static void Remember(string path, MediaProbe probe)
+        {
+            lock (Probes) Probes[path] = probe;
+        }
+
         public static string Problem(string path)
         {
             lock (Probes)
