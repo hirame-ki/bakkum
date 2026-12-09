@@ -30,7 +30,7 @@ namespace Bakkum
             // 시험 실행기(tools\run_tests.ps1)가 이미 임시 폴더를 정해 두었으면 그것을 쓰고(실행기가 지운다),
             // 여기서 만든 폴더는 시험이 끝나면 지운다(사본·녹화 같은 큰 파일이 임시 폴더에 쌓이지 않게).
             string madeData = null;
-            if (AppInfo.DataDirOverride == null && (what == "ai" || what == "aihwp" || what == "update" || what == "record" || what == "camreal" || what == "video" || what == "videomatte" || what == "proxy" || what == "proxyquick" || what == "whisper" || what == "whisperturbo" || what == "phone" || what == "lecturehancom" || what == "voice" || what == "look" || what == "hncfind" || what == "capture" || what == "capturewheel" || what == "captureai" || what == "photocut" || what == "draw" || what == "say" || what == "web" || what == "videoui" || what == "webdoc" || what == "exportspeed"))
+            if (AppInfo.DataDirOverride == null && (what == "ai" || what == "aihwp" || what == "update" || what == "record" || what == "camreal" || what == "video" || what == "videomatte" || what == "proxy" || what == "proxyquick" || what == "whisper" || what == "whisperturbo" || what == "phone" || what == "lecturehancom" || what == "voice" || what == "look" || what == "hncfind" || what == "capture" || what == "capturewheel" || what == "captureai" || what == "photocut" || what == "draw" || what == "say" || what == "web" || what == "videoui" || what == "webdoc" || what == "exportspeed" || what == "exportsize"))
             {
                 madeData = Path.Combine(Path.GetTempPath(), "bakkum-aitest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 AppInfo.DataDirOverride = madeData;
@@ -56,6 +56,8 @@ namespace Bakkum
                 if (what == "proxyquick") ProxyTests(false);
                 // 내보내기 빠르기 재기(무겁다: 따로만 돈다)
                 if (what == "exportspeed") ExportSpeedTests();
+                // 내보내기 용량: 원본에 맞춘 여유를 재는 시험(무겁다: 따로만 돈다)
+                if (what == "exportsize") { ExportSizePlanTests(); ExportSizeTests(); }
                 if (what == "proxy")
                 {
                     ProxyTests(false);

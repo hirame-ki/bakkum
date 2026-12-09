@@ -46,6 +46,10 @@
 #   on pictures drawn on the spot. No internet. Not in the default set).
 #   exportspeed (how fast the video editor exports: makes a 20-second 1080p video, exports it five ways and prints the
 #   time each stage took per frame. Heavy on the GPU and not a pass/fail check of speed. Not in the default set).
+#   exportsize (how big the video editor's exports are next to the source: makes two 12-second 1080p sources, a lightly
+#   compressed lesson screen and a busy one, re-exports them at 1 to 3 times the source bitrate and at the old rule with
+#   both encoders, and prints size and PSNR; then checks a planned export stays near the source size. Heavy. Not in the
+#   default set. The arithmetic alone runs in video).
 #   photocut (Photo -> remove background on dropped photos: menu, the download question, many photos, stop, EXIF
 #   orientation, transparent PNG and a 48MP photo, with a fake mask in place of the model. Never downloads or runs the real model).
 # - net is the AI connection test (/selftest-net): OpenRouter and ChatGPT sign-in, refresh and sign-out,

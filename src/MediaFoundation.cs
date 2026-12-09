@@ -407,10 +407,42 @@ namespace Bakkum
         public uint FpsN, FpsD;
         public double Seconds;
         public long Bytes;
+        /// 영상 압축 방식의 네 글자 이름(H264 · avc1 · HEVC · hvc1 · AV01 · VP90 …). 모르면 빈 글.
+        public string VideoCodec = "";
 
         public double Fps
         {
             get { return FpsD == 0 ? 0 : (double)FpsN / FpsD; }
+        }
+
+        /// H.264로 압축된 영상인가(바꿈이 내보내는 방식과 같다). 모르면 거짓.
+        public bool IsH264
+        {
+            get { return string.Equals(VideoCodec, "H264", StringComparison.OrdinalIgnoreCase) || string.Equals(VideoCodec, "AVC1", StringComparison.OrdinalIgnoreCase); }
+        }
+
+        /// 영상 줄만의 초당 비트 수(어림): 파일 전체에서 소리 몫을 뺀다. 모르면 0.
+        public double VideoBitrate
+        {
+            get
+            {
+                double all = Bitrate;
+                if (all <= 0 || !HasVideo) return 0;
+                return HasAudio ? Math.Max(all - 160000, all * 0.6) : all;
+            }
+        }
+
+        /// 형식 GUID의 앞 네 바이트가 글자면 그 네 글자(미디어 형식 GUID는 FOURCC로 시작한다)
+        static string FourCc(Guid g)
+        {
+            var b = g.ToByteArray();
+            var sb = new System.Text.StringBuilder(4);
+            for (int i = 0; i < 4; i++)
+            {
+                if (b[i] < 0x20 || b[i] > 0x7E) return "";
+                sb.Append((char)b[i]);
+            }
+            return sb.ToString();
         }
 
         /// 영상과 소리를 합친 초당 비트 수. 모르면 0.
@@ -454,6 +486,8 @@ namespace Bakkum
                                 p.FpsD = (uint)(big & 0xFFFFFFFF);
                             }
                             if (t.GetUINT32(Mf.Rotation, out v) >= 0) p.Rotation = (int)v;
+                            Guid sub;
+                            if (t.GetGUID(Mf.Subtype, out sub) >= 0) p.VideoCodec = FourCc(sub);
                             int w, h;
                             if (Aperture(t, out w, out h))
                             {
