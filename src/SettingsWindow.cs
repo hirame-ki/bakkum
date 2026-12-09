@@ -893,7 +893,9 @@ namespace Bakkum
                 Save();
             });
             d.Children.Add(Spaced(metered, 16));
-            d.Children.Add(Spaced(Theme.Warning("시험 기능이에요. 보낸 내용은 Google이 제품을 고치는 데 쓸 수 있고 사람이 볼 수도 있어요. 만 18세 이상 개인 구글 계정으로 쓰고(학교 계정은 막혀 있을 수 있어요), Google이 이런 쓰임을 허용하지 않기로 하면 그 계정의 Antigravity 사용이 멈출 수 있어요."), 14));
+            // 쓰지 말라는 말로 읽히지 않게: 허용된 방법이라는 것을 먼저 차분히 알리고(알림 상자), 보낸 내용의 쓰임은 다른 연결과 같은 경고 상자로 짧게.
+            d.Children.Add(Spaced(Theme.Note("Google이 허용한 방법으로 연결해요. 구글의 공식 Antigravity CLI를 고치지 않고 그대로 부르는 방식이라, 지금 Google 약관 안에서 쓰는 거예요. Google이 규정을 바꾸면 이 연결은 쓸 수 없게 될 수 있어요.", Theme.Teal), 14));
+            d.Children.Add(Spaced(Theme.Warning("보낸 내용은 Google 제품 개선에 쓰이고 사람이 볼 수도 있어요. 만 18세 이상 개인 구글 계정으로 써 주세요. 학교 계정은 안 될 수 있어요."), 10));
         }
 
         void ChatGptDetails(StackPanel d)
