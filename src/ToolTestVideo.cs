@@ -187,6 +187,7 @@ namespace Bakkum
             SrtFiles();
             SubtitleVoices();
             WhisperBlocked();
+            WhisperStuck();
             NaturalVoiceLogic();
 
             // ── 8. 수업 자료(PDF) → 쪽 그림, PPT 발표자 노트 읽기 ──
