@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -570,6 +571,24 @@ namespace Bakkum
             return Encoding.UTF8.GetString(bytes.ToArray()).Trim();
         }
 
+        bool Stuck(List<int> tokens)
+        {
+            return Stuck(tokens.Contains(eot), Text(tokens, 0, tokens.Count));
+        }
+
+        /// 되풀이에 갇힌 글인가. 끝맺지(eot) 못하고 길이 한도까지 갔으면서 아주 잘 눌리는 글(OpenAI whisper의 compression_ratio_threshold 2.4)일 때만.
+        /// 끝맺은 글까지 보면 "1번 찬성입니다. 2번 찬성입니다…"처럼 사람이 되풀이한 말을 다시 풀다 망친다(12-22 시험).
+        internal static bool Stuck(bool ended, string text)
+        {
+            if (ended) return false;
+            var b = Encoding.UTF8.GetBytes(text);
+            using (var ms = new MemoryStream())
+            {
+                using (var z = new DeflateStream(ms, CompressionLevel.Optimal, true)) z.Write(b, 0, b.Length);
+                return b.Length > 2.4 * (ms.Length + 6); // 6: 파이썬 zlib이 더 붙이는 머리와 꼬리
+            }
+        }
+
         // ── 로그멜(OpenAI whisper/audio.py) ──
 
         static double HzToMel(double f)
@@ -728,7 +747,14 @@ namespace Bakkum
                 List<int> tokens;
                 try
                 {
-                    tokens = Decode(hidden, langId, stop);
+                    tokens = Decode(hidden, langId, 0, stop);
+                    // 되풀이에 갇히면("VVVV…") 그 30초의 말이 통째로 빠진다. OpenAI whisper처럼 온도를 0.2씩 1.0까지 올려 다시 푼다.
+                    // 끝까지 갇히면(정말 되풀이한 말일 수 있다) 처음 글을 그대로 둔다.
+                    for (int t = 1; t <= 5 && Stuck(tokens); t++)
+                    {
+                        var again = Decode(hidden, langId, t * 0.2, stop);
+                        if (!Stuck(again)) tokens = again;
+                    }
                 }
                 finally
                 {
@@ -775,9 +801,10 @@ namespace Bakkum
         }
 
         /// 구간 하나 더하기. 소리가 거의 없는 구간(고요에서 지어낸 말)은 버리고, 바로 앞과 같은 글은 앞 구간에 합친다.
-        static void Add(List<WSegment> segs, float[] audio, double start, double end, string text)
+        internal static void Add(List<WSegment> segs, float[] audio, double start, double end, string text)
         {
-            if (string.IsNullOrWhiteSpace(text) || end <= start) return;
+            text = text.Replace("\uFFFD", "").Trim(); // 짝이 안 맞는 토막에서 나온 깨진 글자는 뺀다
+            if (text.Length == 0 || end <= start) return;
             int from = (int)(start * SampleRate), count = (int)((end - start) * SampleRate);
             if (LoudFrames(audio, from, count) < 4) return;
             Tighten(audio, ref start, ref end);
@@ -837,9 +864,11 @@ namespace Bakkum
             }
         }
 
-        /// 30초 한 칸을 욕심껏(greedy) 풀기, OpenAI의 타임스탬프 규칙과 함께. 고른 토큰(앞머리 빼고)을 돌려준다.
-        List<int> Decode(WinML.TensorFloat hidden, int langId, Func<bool> stop)
+        /// 30초 한 칸을 풀기, OpenAI의 타임스탬프 규칙과 함께. 고른 토큰(앞머리 빼고)을 돌려준다.
+        /// heat(온도)가 0이면 욕심껏(greedy), 0보다 크면 그 온도로 섞어 고른다(씨앗을 정해 두어 같은 소리는 늘 같은 글).
+        List<int> Decode(WinML.TensorFloat hidden, int langId, double heat, Func<bool> stop)
         {
+            var dice = new Random(7);
             var prompt = new long[] { sot, langId, taskTranscribe };
             var tokens = new List<int>();
             var logits = new float[vocabSize];
@@ -895,6 +924,19 @@ namespace Bakkum
                         {
                             best = logits[i];
                             next = i;
+                        }
+                    }
+                    if (heat > 0)
+                    {
+                        double sum = 0;
+                        for (int i = 0; i < vocabSize; i++) sum += Math.Exp((logits[i] - best) / heat);
+                        double at = dice.NextDouble() * sum;
+                        for (int i = 0; i < vocabSize; i++)
+                        {
+                            at -= Math.Exp((logits[i] - best) / heat);
+                            if (at >= 0) continue;
+                            next = i;
+                            break;
                         }
                     }
                     tokens.Add(next);

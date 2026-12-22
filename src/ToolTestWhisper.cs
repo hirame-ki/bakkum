@@ -273,6 +273,46 @@ namespace Bakkum
             }
         }
 
+        /// 되풀이에 갇힌 30초 가려내기와 깨진 글자 빼기. 모델이 필요 없어 video 묶음에서 부른다.
+        static void WhisperStuck()
+        {
+            string votes = string.Join(" ", Enumerable.Range(1, 20).Select(i => i + "번 찬성입니다."));
+            const string Plain = "오늘은 식물이 양분을 만드는 광합성에 대해 알아보겠습니다. 잎에 있는 엽록체가 햇빛을 받아 물과 이산화탄소로 녹말을 만들어요. 그러면 밤에는 어떻게 될까요? 짝과 함께 이야기해 보고 공책에 적어 봅시다.";
+            Check("되풀이에 갇힌 글: 끝맺지 못한 채 같은 글자·같은 말·깨진 글자만 이어지면 다시 푼다", WhisperEngine.Stuck(false, new string('V', 223)) && WhisperEngine.Stuck(false, string.Concat(Enumerable.Repeat("네, ", 110))) && WhisperEngine.Stuck(false, new string('\uFFFD', 100)), null);
+            Check("사람이 되풀이한 말은 아주 잘 눌려도 끝맺었으면 다시 풀지 않는다", !WhisperEngine.Stuck(true, votes) && WhisperEngine.Stuck(false, votes), null);
+            Check("길이 한도까지 간 보통 말과 빈 글은 다시 풀지 않는다", !WhisperEngine.Stuck(false, Plain) && !WhisperEngine.Stuck(false, ""), null);
+
+            var loud = new float[WhisperEngine.SampleRate * 6];
+            for (int i = 0; i < loud.Length; i++) loud[i] = (float)(0.3 * Math.Sin(i * 0.2));
+            var segs = new List<WSegment>();
+            WhisperEngine.Add(segs, loud, 0, 2, "\uFFFD 물을 끓\uFFFD여요.");
+            WhisperEngine.Add(segs, loud, 2, 4, "\uFFFD\uFFFD");
+            WhisperEngine.Add(segs, loud, 4, 6, "식혀요.");
+            Check("짝이 안 맞는 토막에서 나온 깨진 글자는 자막에 남지 않고, 그것뿐인 구간은 뺀다", segs.Count == 2 && segs[0].Text == "물을 끓여요." && segs[1].Text == "식혀요.", string.Join(" / ", segs.Select(s => s.Text)));
+        }
+
+        /// 윈도우 목소리로 "네."를 1.6초마다 스무 번. '빠르게' 모델이 "네, 네, 네…"에 갇혀 자막 한 줄(334자)로 만들던 소리다(12-22).
+        static void WhisperLoop(WhisperEngine eng)
+        {
+            VTts.Voice ko = null;
+            try { ko = VTts.Voices().FirstOrDefault(v => v.Korean && !v.Natural); }
+            catch { }
+            if (ko == null)
+            {
+                Cli.Print("       참고: 윈도우 한국어 목소리가 없어 되풀이에 갇힌 소리 시험은 건너뜀");
+                return;
+            }
+            int rate;
+            var yes = ReadWav(VTts.Speak("네.", ko.Id, 1.0), out rate);
+            yes = WhisperAudio.Resample(yes, rate);
+            const int Step = WhisperEngine.SampleRate * 8 / 5;
+            var x = new float[Step * 20];
+            for (int i = 0; i < 20; i++) Array.Copy(yes, 0, x, i * Step, Math.Min(Step, yes.Length));
+            var segs = eng.Transcribe(x, "ko", null, () => false);
+            // 같은 말이 가까이 이어지면 Add가 한 구간으로 합치므로 구간 수는 보지 않는다
+            Check("되풀이에 갇힌 30초는 다시 풀어 말을 살린다(\"네.\" 스무 번이 긴 한 줄이 되지 않고 끝까지)", segs.Count > 0 && segs[segs.Count - 1].End > 25 && segs.All(s => s.Text.Length <= 10), segs.Count + "구간 · 가장 긴 구간 " + (segs.Count > 0 ? segs.Max(s => s.Text.Length) : 0) + "자");
+        }
+
         static void WhisperTests(bool turbo)
         {
             Cli.Print(turbo ? "[자동 자막 · 정확하게(turbo)]" : "[자동 자막]");
@@ -424,6 +464,8 @@ namespace Bakkum
                 double ts = 0, te = 5;
                 WhisperEngine.Tighten(tone, ref ts, ref te);
                 Check("구간 앞뒤의 고요는 잘라 낸다(앞 0.15초·뒤 0.25초 여유)", Math.Abs(ts - 1.85) < 0.03 && Math.Abs(te - 3.25) < 0.03, ts.ToString("0.00") + "~" + te.ToString("0.00") + "초");
+
+                WhisperLoop(eng);
 
                 int k = 0;
                 bool stopped = false;
